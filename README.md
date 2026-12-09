@@ -1,105 +1,131 @@
-# Notzara
+# Notzara Backend
 
-**Split payments, family payments, and solidarity purchases — powered by CoDi.**
+**Pagos divididos, pagos por familiares autorizados, unidades solidarias y cuotas por periodo con CoDi.**
 
-Notzara is a payment coordination platform built for small merchants in Mexico. It lets several people split a purchase, an authorized family member pay on behalf of someone else, or a customer pay for a product or service that another person can redeem later. It also supports recurring installment payments by period.
+Notzara es una plataforma de coordinación de cobros pensada para pequeños comercios en México. Permite dividir una compra en partes iguales, que un familiar autorizado pague a distancia, que un cliente deje pagada una unidad solidaria para canje único o cobrar cuotas periódicas desde suscripciones.
 
-Every contribution goes **directly to the merchant's bank account**. Notzara coordinates the payment flow and shows what has been confirmed and what is still missing — it never holds, pools, or redistributes funds.
-
-> Built for Hackatón México 2026 with the Pey API and CoDi.
+Cada aportación va **directo a la cuenta bancaria receptora del comercio** vía CoDi/Pey. Notzara no custodia, acumula ni reparte dinero; coordina el flujo y muestra confirmado, pendiente y faltante en vivo.
 
 ---
 
-## Why Notzara?
+## Stack tecnológico
 
-Paying is not always a one-person task:
-
-- A group wants to split a purchase without one person fronting the full amount.
-- An older adult needs a family member to pay remotely on their behalf.
-- Someone wants to pay for a meal or service that another person can redeem later.
-- A gym, academy, or club needs to collect a monthly fee that can be paid by one person, split among several, or covered by a family member.
-
-Notzara handles all four cases with the same core mechanism: contributions, payment links, CoDi QR codes, and webhook-confirmed payments.
-
-## Features
-
-- **Split purchases** — divide a total among several payers, each with their own payment link.
-- **Pay for someone else** — an authorized family member pays remotely; the beneficiary does not need to operate a banking app.
-- **Solidarity units** — pay for a product or service that stays available and can be redeemed exactly once.
-- **Installments by period** — plans and subscriptions generate a new charge each period.
-- **No customer account required** — payers open a payment link; the CoDi QR is created at that moment, so it does not expire before they see it.
-- **Webhook-confirmed payments** — a payment only counts when Pey confirms it. Screenshots and return screens never mark anything as paid.
-- **Live progress for the merchant** — confirmed, pending, and remaining amounts, always in integer cents.
-- **Review queue** — duplicate, excess, or unmatched payments go to review instead of silently changing totals.
-
-## How it works
-
-1. The merchant creates a purchase, installment, or solidarity unit.
-2. Notzara splits it into contributions and generates a payment link for each payer.
-3. When a payer opens their link, Notzara requests a CoDi QR code from Pey (10-minute expiration).
-4. The payer authorizes the payment in their own banking app.
-5. Pey sends a signed webhook; Notzara verifies the signature, confirms the transaction with Pey, and only then marks the contribution as paid.
-6. The merchant sees the updated progress in real time and delivers or redeems once the total is fully confirmed.
-
-## Tech stack
-
-| Layer | Technology |
+| Capa | Tecnología |
 |---|---|
-| Framework | Next.js + React + TypeScript (strict) |
-| Architecture | Modular monolith (Node.js) |
-| Database | PostgreSQL 16 + Prisma, with Row Level Security |
-| Validation | Zod |
-| Async work | Transactional outbox + worker |
-| Payments | Pey API (CoDi QR and push), signed webhooks |
-| Runtime | Docker + Docker Compose |
+| Framework | Next.js 15 + React 19 + TypeScript estricto |
+| Arquitectura | Monolito modular en Node.js (`src/modules/*`) |
+| Base de datos | PostgreSQL 16 + Prisma + RLS y funciones de mínimo privilegio |
+| Validación y contrato | Zod (entrada y salida) + OpenAPI 3.1 ([openapi.yaml](./openapi.yaml)) |
+| Procesamiento asíncrono | Outbox transaccional en PostgreSQL + worker dedicado |
+| Pagos y webhooks | Adaptador Pey (cliente `fake` y `real`) + Standard Webhooks |
+| Tiempo real | PostgreSQL `LISTEN/NOTIFY` + Server-Sent Events (SSE) |
+| Ejecución | Docker + Docker Compose |
 
-Money is handled in integer cents end to end. Payment states can only change through least-privilege PostgreSQL functions — the application role cannot mark a payment as paid directly.
+## Principios e invariantes
 
-## Getting started
+- **Dinero en centavos enteros** (`bigint` en PostgreSQL y enteros `*_centavos` en API); la conversión a pesos decimales ocurre únicamente dentro del adaptador Pey.
+- **Sin estado `COVERED`**: las compras avanzan `open → partial → paid → delivered` (o `cancelled` / `expired` / `review`).
+- **Aportación y solicitud CoDi separadas**: dividir una compra no llama a Pey; el QR se crea al abrir el enlace de pago con expiración estándar de `600 s`.
+- **Confirmación solo por webhook**: firma Standard Webhooks verificada sobre cuerpo crudo, verificación contra Pey fuera de transacción y aplicación atómica mediante `app.apply_payment_event` bajo el rol `notzara_system`.
+- **Aislamiento y mínimo privilegio**: RLS + `withTenant` en toda consulta; el rol `notzara_app` no escribe estados financieros directamente y `notzara_system` no tiene acceso directo a tablas.
+- **Secretos solo en variables de entorno**: nunca se guardan credenciales reales en código, tests, logs ni documentos.
 
-### Prerequisites
+---
 
-- Docker and Docker Compose
-- A Pey account and API key (for real CoDi transactions)
+## Requisitos previos
 
-### Run locally
+- **Docker** y **Docker Compose** (v2+).
+- No es necesario instalar Node.js ni PostgreSQL en el equipo anfitrión: todo corre dentro de contenedores Docker.
+
+---
+
+## Cómo levantar el proyecto en Docker
+
+### 1. Clonar el repositorio y configurar variables de entorno
 
 ```bash
-git clone <repository-url>
-cd notzara
-cp .env.example .env   # fill in your own values; never commit .env
-docker compose up --build
+git clone https://github.com/JILZXY/notzara-backend.git
+cd notzara-backend
+cp .env.example .env
 ```
 
-This starts the app, the background worker, and PostgreSQL. Database migrations run through the `migrate` service.
+> En Windows PowerShell puedes usar `Copy-Item .env.example .env`.
+> Por defecto `.env.example` usa `PEY_CLIENT=fake` y `AUTH_PROVIDER=fake` para desarrollar y probar localmente sin gastos reales. **Nunca commitees `.env` ni claves reales.**
 
-For development without real payments, use the built-in fake Pey client, which simulates QR creation, signed webhooks, duplicate events, excess payments, and creation timeouts.
+### 2. Construir y levantar los servicios
 
-> **Demo note:** real transactions in the demo run against Pey's test account with $0.01 MXN payments, which are not refunded. Production use requires the merchant's own active receiving account.
+```bash
+docker compose up -d --build --wait
+```
 
-## Project structure
+Esto inicia y espera a que queden saludables (`healthy`):
+
+- `db`: PostgreSQL 16 (mapeado localmente a `127.0.0.1:5433` vía `compose.override.yaml` para no chocar con un PostgreSQL local en `5432`).
+- `migrate`: aplica las migraciones SQL manuales (`prisma/sql/001` a `019`), roles de mínimo privilegio y políticas RLS, y termina con código `0`.
+- `app`: servidor Next.js en `http://localhost:3000`.
+- `worker`: procesador de outbox, vencimientos (`expire_due`), generación de cuotas, conciliación de `creation_unknown` y purga de payloads antiguos.
+
+Verifica el estado de los contenedores y sondas de salud:
+
+```bash
+docker compose ps -a
+curl http://localhost:3000/healthz
+curl http://localhost:3000/readyz
+```
+
+### 3. Cargar datos iniciales del comercio piloto (seed)
+
+```bash
+docker compose exec -e ALLOW_DEMO_SEED=true app npm run seed
+```
+
+Esto crea de forma idempotente `Fonda Notzara Piloto`, usuarios piloto (`pilot:owner`, `pilot:admin`, `pilot:staff`), la cuenta receptora de prueba (`is_test_account: true`), productos (`Comida corrida piloto` y `Aportación demo escalada ($0.01 MXN)`), plan y suscripción demo.
+
+---
+
+## Cómo ejecutar pruebas y validaciones en Docker
+
+### Pruebas smoke dentro de `app`
+
+```bash
+docker compose exec app npm test
+```
+
+### Suite completa de calidad, contrato, BD y E2E en `tools`
+
+```bash
+docker compose --profile tools run --rm --build tools sh -c "npx prisma validate && npm run lint && npm run typecheck && npm run lint:openapi && npm run test:unit && npm run test:db && npm run test:contract && npm run test:e2e"
+```
+
+### Ejecutar únicamente la demo automatizada de 3 minutos y el guion 3 × \$0.01 (`PEY_CLIENT=fake`)
+
+```bash
+docker compose --profile tools run --rm tools npm run test:demo
+```
+
+Para detalles del guion de demo, checklist de entrega, respaldo/restauración de PostgreSQL y protocolo para la prueba real final de `$0.01 MXN` (sin reembolso), consulta [docs/DEMO-Y-ENTREGA.md](./docs/DEMO-Y-ENTREGA.md).
+
+---
+
+## Estructura del proyecto
 
 ```text
-context/    Product, use cases, business rules, database, API, and Pey docs
-prompts/    Step-by-step build prompts used to develop the back end
-src/        Application code (modular monolith)
-prisma/     Database schema and migrations
+context/     Documentación de producto, CU, RF, RN, BD/RLS, arquitectura y contratos
+docs/        Guion de demo, checklist de entrega, respaldos y protocolo $0.01
+prisma/      Esquema Prisma y migraciones SQL manuales (001–019) con RLS y funciones
+src/
+  app/       Route Handlers Next.js (/api/v1/*, /api/pay/*, /api/webhooks/pey, /healthz, /readyz)
+  lib/       BD (withTenant), env, auth, HTTP/RFC 9457/Zod DTO, adaptador Pey, Standard Webhooks y validador OpenAPI
+  modules/   15 módulos de dominio (identity, merchants, bank-accounts, catalog, plans, people,
+             purchases, contributions, payer-links, payments, webhooks, delivery, reviews, progress, platform)
+  scripts/   migrate, seed y validate-openapi
+  worker/    Bucle de worker (outbox SKIP LOCKED, expiración, cuotas, conciliación y purga)
+tests/       Pruebas smoke, unitarias, BD (T1–T17), contrato OpenAPI y E2E
+openapi.yaml Contrato OpenAPI 3.1.0 completo
 ```
 
-The `context/` folder is the source of truth for product and technical decisions: use cases (CU), functional requirements (RF), business rules (RN), the database design with RLS, and the OpenAPI 3.1 contract.
+---
 
-## Security notes
+## Nota sobre Pey real (\$0.01 MXN)
 
-- Secrets live only in environment variables — never in code, logs, or documents.
-- Webhook signatures are verified over the raw request body before parsing.
-- Events are deduplicated by webhook ID and transaction ID; a second real payment on the same QR is treated as excess and sent to review.
-- Payer links store only a token hash, expire, and can be revoked.
-- Push payment requests are only sent after the payer's consent; first contact is always through a shared link.
-
-## Status
-
-In active development for Hackatón México 2026. The back end is being built in phases, from Docker setup and the database with RLS to the Pey integration, webhook reconciliation, and end-to-end demo tests.
-
-## License
-
-To be defined.
+La cuenta de prueba de Pey opera sobre producción y **no regresa dinero**. Por defecto el proyecto corre con `PEY_CLIENT=fake`. Para realizar una prueba real puntual cuando corresponda, configura únicamente en tu `.env` local (no versionado) `PEY_CLIENT=real`, `PEY_API_KEY`, `PEY_WEBHOOK_SECRET` y `PEY_BANK_ACCOUNT_ID`, y registra el presupuesto y `transactionId` conforme a [docs/DEMO-Y-ENTREGA.md](./docs/DEMO-Y-ENTREGA.md).
