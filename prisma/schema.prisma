@@ -1,0 +1,636 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL_OWNER")
+}
+
+enum MerchantStatus {
+  incomplete
+  active
+  suspended
+
+  @@map("merchant_status")
+}
+
+enum MemberRole {
+  owner
+  admin
+  staff
+
+  @@map("member_role")
+}
+
+enum MemberStatus {
+  active
+  revoked
+
+  @@map("member_status")
+}
+
+enum BankAccountStatus {
+  pending
+  active
+  inactive
+
+  @@map("bank_account_status")
+}
+
+enum ConsentPurpose {
+  codi_push
+  payment_reminder
+  recurring_notice
+
+  @@map("consent_purpose")
+}
+
+enum ConsentChannel {
+  payer_link
+  web
+  in_person
+
+  @@map("consent_channel")
+}
+
+enum SubscriptionStatus {
+  active
+  paused
+  cancelled
+
+  @@map("subscription_status")
+}
+
+enum PurchaseKind {
+  standard
+  solidary
+  installment
+
+  @@map("purchase_kind")
+}
+
+enum PurchaseStatus {
+  open
+  partial
+  paid
+  delivered
+  cancelled
+  expired
+  review
+
+  @@map("purchase_status")
+}
+
+enum ContributionStatus {
+  pending
+  paid
+  review
+  cancelled
+
+  @@map("contribution_status")
+}
+
+enum PaymentChannel {
+  qr
+  push
+  link
+
+  @@map("payment_channel")
+}
+
+enum PaymentRequestStatus {
+  pending
+  requested
+  creation_unknown
+  paid
+  expired
+  review
+  cancelled
+
+  @@map("payment_request_status")
+}
+
+enum WebhookEventStatus {
+  received
+  processed
+  duplicate
+  unmatched
+  invalid
+  failed
+
+  @@map("webhook_event_status")
+}
+
+enum PaymentTxClassification {
+  applied
+  excess
+  orphan
+  discrepancy
+
+  @@map("payment_tx_classification")
+}
+
+enum ReviewReason {
+  excess_payment
+  discrepancy
+  orphan_payment
+  late_payment_closed
+  cancelled_with_paid
+  expired_with_paid
+  creation_unknown_resolved
+
+  @@map("review_reason")
+}
+
+enum ReviewStatus {
+  open
+  resolved
+
+  @@map("review_status")
+}
+
+enum ReviewResolution {
+  accepted_manual
+  refund_offline
+  ignored
+  reconciled
+
+  @@map("review_resolution")
+}
+
+enum SolidaryUnitStatus {
+  available
+  redeemed
+  void
+
+  @@map("solidary_unit_status")
+}
+
+enum OutboxStatus {
+  pending
+  processing
+  done
+  dead
+
+  @@map("outbox_status")
+}
+
+model Merchant {
+  id           String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name         String
+  status       MerchantStatus        @default(incomplete)
+  timezone     String                @default("America/Mexico_City")
+  createdAt    DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime              @default(now()) @map("updated_at") @db.Timestamptz(6)
+  members      MerchantMember[]
+  bankAccounts MerchantBankAccount[]
+  people       Person[]
+  consents     Consent[]
+  products     Product[]
+  plans        Plan[]
+  subscriptions Subscription[]
+  purchases    Purchase[]
+  purchaseItems PurchaseItem[]
+  contributions Contribution[]
+  paymentRequests PaymentRequest[]
+  webhookEvents WebhookEvent[]
+  paymentTxs   PaymentTx[]
+  reviewCases  ReviewCase[]
+  deliveries   Delivery[]
+  solidaryUnits SolidaryUnit[]
+  payerLinks   PayerLink[]
+  outboxEvents Outbox[]
+  auditEvents  AuditEvent[]
+
+  @@map("merchant")
+}
+
+model AppUser {
+  id          String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  authSubject String           @unique @map("auth_subject")
+  email       String?
+  displayName String           @map("display_name")
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime         @default(now()) @map("updated_at") @db.Timestamptz(6)
+  memberships MerchantMember[]
+
+  @@map("app_user")
+}
+
+model MerchantMember {
+  id                    String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  merchantId            String         @map("merchant_id") @db.Uuid
+  userId                String         @map("user_id") @db.Uuid
+  role                  MemberRole
+  status                MemberStatus   @default(active)
+  createdAt             DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime       @default(now()) @map("updated_at") @db.Timestamptz(6)
+  merchant              Merchant       @relation(fields: [merchantId], references: [id])
+  user                  AppUser        @relation(fields: [userId], references: [id])
+  createdPurchases      Purchase[]     @relation("PurchaseCreatedBy")
+  resolvedReviewCases   ReviewCase[]   @relation("ReviewResolvedBy")
+  deliveries            Delivery[]     @relation("DeliveryMember")
+  redeemedSolidaryUnits SolidaryUnit[] @relation("SolidaryRedeemedBy")
+
+  @@unique([merchantId, userId])
+  @@unique([id, merchantId])
+  @@map("merchant_member")
+}
+
+model MerchantBankAccount {
+  id               String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  merchantId       String            @map("merchant_id") @db.Uuid
+  peyBankAccountId String            @unique @map("pey_bank_account_id")
+  alias            String
+  clabeLast4       String            @map("clabe_last4") @db.Char(4)
+  isTestAccount    Boolean           @default(false) @map("is_test_account")
+  status           BankAccountStatus @default(dbgenerated("'pending'::app.bank_account_status"))
+  activatedAt      DateTime?         @map("activated_at") @db.Timestamptz(6)
+  deactivatedAt    DateTime?         @map("deactivated_at") @db.Timestamptz(6)
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime          @default(now()) @map("updated_at") @db.Timestamptz(6)
+  merchant         Merchant          @relation(fields: [merchantId], references: [id])
+  paymentRequests  PaymentRequest[]
+  paymentTxs       PaymentTx[]
+
+  @@unique([id, merchantId])
+  @@map("merchant_bank_account")
+}
+
+model Person {
+  id                      String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  merchantId              String         @map("merchant_id") @db.Uuid
+  displayName             String         @map("display_name")
+  phoneE164               String?        @map("phone_e164")
+  email                   String?
+  anonymizedAt            DateTime?      @map("anonymized_at") @db.Timestamptz(6)
+  version                 Int            @default(1)
+  createdAt               DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime       @default(now()) @map("updated_at") @db.Timestamptz(6)
+  merchant                Merchant       @relation(fields: [merchantId], references: [id])
+  consents                Consent[]
+  beneficiarySubscriptions Subscription[] @relation("SubscriptionBeneficiary")
+  payerSubscriptions      Subscription[] @relation("SubscriptionPayer")
+  beneficiaryPurchases    Purchase[]     @relation("PurchaseBeneficiary")
+  payerContributions      Contribution[] @relation("ContributionPayer")
+
+  @@unique([id, merchantId])
+  @@map("person")
+}
+
+model Consent {
+  id            String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  merchantId    String         @map("merchant_id") @db.Uuid
+  personId      String         @map("person_id") @db.Uuid
+  purpose       ConsentPurpose
+  channel       ConsentChannel
+  policyVersion String         @map("policy_version")
+  grantedAt     DateTime       @default(now()) @map("granted_at") @db.Timestamptz(6)
+  revokedAt     DateTime?      @map("revoked_at") @db.Timestamptz(6)
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  merchant      Merchant       @relation(fields: [merchantId], references: [id])
+  person        Person         @relation(fields: [personId, merchantId], references: [id, merchantId])
+
+  @@unique([id, merchantId])
+  @@map("consent")
+}
+
+model Product {
+  id                String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  merchantId        String         @map("merchant_id") @db.Uuid
+  name              String
+  description       String?
+  priceCentavos     BigInt         @map("price_centavos") @db.BigInt
+  isSolidaryEligible Boolean       @default(false) @map("is_solidary_eligible")
+  active            Boolean        @default(true)
+  version           Int            @default(1)
+  createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime       @default(now()) @map("updated_at") @db.Timestamptz(6)
+  merchant          Merchant       @relation(fields: [merchantId], references: [id])
+  purchaseItems     PurchaseItem[]
+
+  @@unique([id, merchantId])
+  @@map("product")
+}
+
+model Plan {
+  id             String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  merchantId     String         @map("merchant_id") @db.Uuid
+  name           String
+  amountCentavos BigInt         @map("amount_centavos") @db.BigInt
+  billingDay     Int            @map("billing_day") @db.SmallInt
+  active         Boolean        @default(true)
+  version        Int            @default(1)
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime       @default(now()) @map("updated_at") @db.Timestamptz(6)
+  merchant       Merchant       @relation(fields: [merchantId], references: [id])
+  subscriptions  Subscription[]
+
+  @@unique([id, merchantId])
+  @@map("plan")
+}
+
+model Subscription {
+  id                  String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  merchantId          String             @map("merchant_id") @db.Uuid
+  planId              String             @map("plan_id") @db.Uuid
+  beneficiaryPersonId String             @map("beneficiary_person_id") @db.Uuid
+  payerPersonId       String?            @map("payer_person_id") @db.Uuid
+  status              SubscriptionStatus @default(active)
+  startedAt           DateTime           @default(now()) @map("started_at") @db.Timestamptz(6)
+  pausedAt            DateTime?          @map("paused_at") @db.Timestamptz(6)
+  cancelledAt         DateTime?          @map("cancelled_at") @db.Timestamptz(6)
+  createdAt           DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime           @default(now()) @map("updated_at") @db.Timestamptz(6)
+  merchant            Merchant           @relation(fields: [merchantId], references: [id])
+  plan                Plan               @relation(fields: [planId, merchantId], references: [id, merchantId])
+  beneficiary         Person             @relation("SubscriptionBeneficiary", fields: [beneficiaryPersonId, merchantId], references: [id, merchantId])
+  payer               Person?            @relation("SubscriptionPayer", fields: [payerPersonId, merchantId], references: [id, merchantId])
+  purchases           Purchase[]
+
+  @@unique([id, merchantId])
+  @@map("subscription")
+}
+
+model Purchase {
+  id                  String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  merchantId          String          @map("merchant_id") @db.Uuid
+  kind                PurchaseKind    @default(standard)
+  status              PurchaseStatus  @default(dbgenerated("'open'::app.purchase_status"))
+  totalCentavos       BigInt          @map("total_centavos") @db.BigInt
+  beneficiaryPersonId String?         @map("beneficiary_person_id") @db.Uuid
+  subscriptionId      String?         @map("subscription_id") @db.Uuid
+  periodKey           String?         @map("period_key")
+  idempotencyKey      String?         @map("idempotency_key")
+  concept             String
+  expiresAt           DateTime        @map("expires_at") @db.Timestamptz(6)
+  paidAt              DateTime?       @map("paid_at") @db.Timestamptz(6)
+  deliveredAt         DateTime?       @map("delivered_at") @db.Timestamptz(6)
+  cancelledAt         DateTime?       @map("cancelled_at") @db.Timestamptz(6)
+  cancelReason        String?         @map("cancel_reason")
+  createdByMemberId   String?         @map("created_by_member_id") @db.Uuid
+  createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime        @default(now()) @map("updated_at") @db.Timestamptz(6)
+  merchant            Merchant        @relation(fields: [merchantId], references: [id])
+  beneficiary         Person?         @relation("PurchaseBeneficiary", fields: [beneficiaryPersonId, merchantId], references: [id, merchantId])
+  subscription        Subscription?   @relation(fields: [subscriptionId, merchantId], references: [id, merchantId])
+  createdByMember     MerchantMember? @relation("PurchaseCreatedBy", fields: [createdByMemberId, merchantId], references: [id, merchantId])
+  items               PurchaseItem[]
+  contributions       Contribution[]
+  paymentTxs          PaymentTx[]
+  reviewCases         ReviewCase[]
+  delivery            Delivery?
+  solidaryUnit        SolidaryUnit?
+
+  @@unique([id, merchantId])
+  @@map("purchase")
+}
+
+model PurchaseItem {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  merchantId        String    @map("merchant_id") @db.Uuid
+  purchaseId        String    @map("purchase_id") @db.Uuid
+  productId         String?   @map("product_id") @db.Uuid
+  productName       String    @map("product_name")
+  quantity          Int
+  unitPriceCentavos BigInt    @map("unit_price_centavos") @db.BigInt
+  lineTotalCentavos BigInt    @map("line_total_centavos") @db.BigInt
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  merchant          Merchant  @relation(fields: [merchantId], references: [id])
+  purchase          Purchase  @relation(fields: [purchaseId, merchantId], references: [id, merchantId])
+  product           Product?  @relation(fields: [productId, merchantId], references: [id, merchantId])
+
+  @@unique([id, merchantId])
+  @@map("purchase_item")
+}
+
+model Contribution {
+  id              String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  merchantId      String             @map("merchant_id") @db.Uuid
+  purchaseId      String             @map("purchase_id") @db.Uuid
+  payerPersonId   String?            @map("payer_person_id") @db.Uuid
+  sequenceNo      Int                @map("sequence_no") @db.SmallInt
+  amountCentavos  BigInt             @map("amount_centavos") @db.BigInt
+  concept         String
+  status          ContributionStatus @default(dbgenerated("'pending'::app.contribution_status"))
+  paidAt          DateTime?          @map("paid_at") @db.Timestamptz(6)
+  reminderCount   Int                @default(dbgenerated("0")) @map("reminder_count") @db.SmallInt
+  lastRemindedAt  DateTime?          @map("last_reminded_at") @db.Timestamptz(6)
+  createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime           @default(now()) @map("updated_at") @db.Timestamptz(6)
+  merchant        Merchant           @relation(fields: [merchantId], references: [id])
+  purchase        Purchase           @relation(fields: [purchaseId, merchantId], references: [id, merchantId])
+  payer           Person?            @relation("ContributionPayer", fields: [payerPersonId, merchantId], references: [id, merchantId])
+  paymentRequests PaymentRequest[]
+  paymentTxs      PaymentTx[]
+  reviewCases     ReviewCase[]
+  payerLinks      PayerLink[]
+
+  @@unique([id, merchantId])
+  @@unique([purchaseId, sequenceNo])
+  @@map("contribution")
+}
+
+model PaymentRequest {
+  id                String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  merchantId        String               @map("merchant_id") @db.Uuid
+  contributionId    String               @map("contribution_id") @db.Uuid
+  bankAccountId     String               @map("bank_account_id") @db.Uuid
+  channel           PaymentChannel       @default(qr)
+  amountCentavos    BigInt               @map("amount_centavos") @db.BigInt
+  numRef            String               @map("num_ref")
+  expirationSeconds Int                  @default(600) @map("expiration_seconds")
+  status            PaymentRequestStatus @default(dbgenerated("'pending'::app.payment_request_status"))
+  peyResourceId     String?              @unique @map("pey_resource_id")
+  qrString          String?              @map("qr_string")
+  paymentUrl        String?              @map("payment_url")
+  expiresAt         DateTime             @map("expires_at") @db.Timestamptz(6)
+  requestedAt       DateTime?            @map("requested_at") @db.Timestamptz(6)
+  unknownReason     String?              @map("unknown_reason")
+  createdAt         DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime             @default(now()) @map("updated_at") @db.Timestamptz(6)
+  merchant          Merchant             @relation(fields: [merchantId], references: [id])
+  contribution      Contribution         @relation(fields: [contributionId, merchantId], references: [id, merchantId])
+  bankAccount       MerchantBankAccount  @relation(fields: [bankAccountId, merchantId], references: [id, merchantId])
+  paymentTxs        PaymentTx[]
+  reviewCases       ReviewCase[]
+
+  @@unique([id, merchantId])
+  @@map("payment_request")
+}
+
+model WebhookEvent {
+  id               String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  merchantId       String?            @map("merchant_id") @db.Uuid
+  webhookId        String             @unique @map("webhook_id")
+  eventType        String             @map("event_type")
+  peyResourceId    String?            @map("pey_resource_id")
+  peyTransactionId String?            @map("pey_transaction_id")
+  status           WebhookEventStatus @default(received)
+  rawPayload       Json?              @map("raw_payload") @db.JsonB
+  receivedAt       DateTime           @default(now()) @map("received_at") @db.Timestamptz(6)
+  processedAt      DateTime?          @map("processed_at") @db.Timestamptz(6)
+  payloadPurgedAt  DateTime?          @map("payload_purged_at") @db.Timestamptz(6)
+  retryCount       Int                @default(dbgenerated("0")) @map("retry_count") @db.SmallInt
+  nextRetryAt      DateTime           @default(dbgenerated("now()")) @map("next_retry_at") @db.Timestamptz(6)
+  merchant         Merchant?          @relation(fields: [merchantId], references: [id])
+  paymentTxs       PaymentTx[]
+
+  @@map("webhook_event")
+}
+
+model PaymentTx {
+  id                String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  merchantId        String                  @map("merchant_id") @db.Uuid
+  webhookEventId    String                  @map("webhook_event_id") @db.Uuid
+  paymentRequestId  String?                 @map("payment_request_id") @db.Uuid
+  contributionId    String?                 @map("contribution_id") @db.Uuid
+  purchaseId        String?                 @map("purchase_id") @db.Uuid
+  bankAccountId     String?                 @map("bank_account_id") @db.Uuid
+  peyTransactionId  String                  @unique @map("pey_transaction_id")
+  amountCentavos    BigInt                  @map("amount_centavos") @db.BigInt
+  classification    PaymentTxClassification
+  discrepancyDetail String?                 @map("discrepancy_detail")
+  confirmedAt       DateTime                @default(now()) @map("confirmed_at") @db.Timestamptz(6)
+  createdAt         DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  merchant          Merchant                @relation(fields: [merchantId], references: [id])
+  webhookEvent      WebhookEvent            @relation(fields: [webhookEventId], references: [id])
+  paymentRequest    PaymentRequest?         @relation(fields: [paymentRequestId, merchantId], references: [id, merchantId])
+  contribution      Contribution?           @relation(fields: [contributionId, merchantId], references: [id, merchantId])
+  purchase          Purchase?               @relation(fields: [purchaseId, merchantId], references: [id, merchantId])
+  bankAccount       MerchantBankAccount?    @relation(fields: [bankAccountId, merchantId], references: [id, merchantId])
+  reviewCases       ReviewCase[]
+
+  @@unique([id, merchantId])
+  @@map("payment_tx")
+}
+
+model ReviewCase {
+  id                 String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  merchantId         String            @map("merchant_id") @db.Uuid
+  purchaseId         String?           @map("purchase_id") @db.Uuid
+  contributionId     String?           @map("contribution_id") @db.Uuid
+  paymentRequestId   String?           @map("payment_request_id") @db.Uuid
+  paymentTxId        String?           @map("payment_tx_id") @db.Uuid
+  reason             ReviewReason
+  status             ReviewStatus      @default(open)
+  detail             String
+  resolution         ReviewResolution?
+  resolutionNote     String?           @map("resolution_note")
+  resolvedByMemberId String?           @map("resolved_by_member_id") @db.Uuid
+  resolvedAt         DateTime?         @map("resolved_at") @db.Timestamptz(6)
+  createdAt          DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime          @default(now()) @map("updated_at") @db.Timestamptz(6)
+  merchant           Merchant          @relation(fields: [merchantId], references: [id])
+  purchase           Purchase?         @relation(fields: [purchaseId, merchantId], references: [id, merchantId])
+  contribution       Contribution?     @relation(fields: [contributionId, merchantId], references: [id, merchantId])
+  paymentRequest     PaymentRequest?   @relation(fields: [paymentRequestId, merchantId], references: [id, merchantId])
+  paymentTx          PaymentTx?        @relation(fields: [paymentTxId, merchantId], references: [id, merchantId])
+  resolvedByMember   MerchantMember?   @relation("ReviewResolvedBy", fields: [resolvedByMemberId, merchantId], references: [id, merchantId])
+
+  @@unique([id, merchantId])
+  @@map("review_case")
+}
+
+model Delivery {
+  id                  String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  merchantId          String         @map("merchant_id") @db.Uuid
+  purchaseId          String         @unique @map("purchase_id") @db.Uuid
+  deliveredByMemberId String         @map("delivered_by_member_id") @db.Uuid
+  notes               String?
+  deliveredAt         DateTime       @default(now()) @map("delivered_at") @db.Timestamptz(6)
+  createdAt           DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  merchant            Merchant       @relation(fields: [merchantId], references: [id])
+  purchase            Purchase       @relation(fields: [purchaseId, merchantId], references: [id, merchantId])
+  deliveredByMember   MerchantMember @relation("DeliveryMember", fields: [deliveredByMemberId, merchantId], references: [id, merchantId])
+
+  @@unique([id, merchantId])
+  @@unique([purchaseId, merchantId])
+  @@map("delivery")
+}
+
+model SolidaryUnit {
+  id                 String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  merchantId         String             @map("merchant_id") @db.Uuid
+  purchaseId         String             @unique @map("purchase_id") @db.Uuid
+  code               String             @unique
+  status             SolidaryUnitStatus @default(available)
+  redeemedByMemberId String?            @map("redeemed_by_member_id") @db.Uuid
+  redeemedAt         DateTime?          @map("redeemed_at") @db.Timestamptz(6)
+  voidedAt           DateTime?          @map("voided_at") @db.Timestamptz(6)
+  createdAt          DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime           @default(now()) @map("updated_at") @db.Timestamptz(6)
+  merchant           Merchant           @relation(fields: [merchantId], references: [id])
+  purchase           Purchase           @relation(fields: [purchaseId, merchantId], references: [id, merchantId])
+  redeemedByMember   MerchantMember?    @relation("SolidaryRedeemedBy", fields: [redeemedByMemberId, merchantId], references: [id, merchantId])
+
+  @@unique([id, merchantId])
+  @@unique([purchaseId, merchantId])
+  @@map("solidary_unit")
+}
+
+model PayerLink {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  merchantId     String       @map("merchant_id") @db.Uuid
+  contributionId String       @map("contribution_id") @db.Uuid
+  tokenHash      String       @unique @map("token_hash")
+  expiresAt      DateTime     @map("expires_at") @db.Timestamptz(6)
+  revokedAt      DateTime?    @map("revoked_at") @db.Timestamptz(6)
+  lastOpenedAt   DateTime?    @map("last_opened_at") @db.Timestamptz(6)
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  merchant       Merchant     @relation(fields: [merchantId], references: [id])
+  contribution   Contribution @relation(fields: [contributionId, merchantId], references: [id, merchantId])
+
+  @@unique([id, merchantId])
+  @@map("payer_link")
+}
+
+model Outbox {
+  id            String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  merchantId    String       @map("merchant_id") @db.Uuid
+  eventKey      String       @unique @map("event_key")
+  topic         String
+  payload       Json         @db.JsonB
+  status        OutboxStatus @default(pending)
+  attempts      Int          @default(0)
+  maxAttempts   Int          @default(8) @map("max_attempts")
+  nextAttemptAt DateTime     @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
+  lockedBy      String?      @map("locked_by")
+  lockedAt      DateTime?    @map("locked_at") @db.Timestamptz(6)
+  lastError     String?      @map("last_error")
+  processedAt   DateTime?    @map("processed_at") @db.Timestamptz(6)
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime     @default(now()) @map("updated_at") @db.Timestamptz(6)
+  merchant      Merchant     @relation(fields: [merchantId], references: [id])
+
+  @@map("outbox")
+}
+
+model AuditEvent {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  merchantId String   @map("merchant_id") @db.Uuid
+  seq        BigInt   @db.BigInt
+  actorType  String   @map("actor_type")
+  actorId    String?  @map("actor_id") @db.Uuid
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String   @map("entity_id") @db.Uuid
+  detail     Json     @default("{}") @db.JsonB
+  prevHash   String   @map("prev_hash")
+  eventHash  String   @map("event_hash")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  merchant   Merchant @relation(fields: [merchantId], references: [id])
+
+  @@unique([merchantId, seq])
+  @@map("audit_event")
+}
+
+model StatusTransition {
+  entityType String @map("entity_type")
+  fromStatus String @map("from_status")
+  toStatus   String @map("to_status")
+
+  @@id([entityType, fromStatus, toStatus])
+  @@map("status_transition")
+}
