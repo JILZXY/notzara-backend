@@ -1,0 +1,120 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-notzara}
+      POSTGRES_USER: ${POSTGRES_USER:-notzara_owner}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-notzara_owner} -d ${POSTGRES_DB:-notzara}",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    networks:
+      - notzara_net
+
+  migrate:
+    build:
+      context: .
+      target: runner
+    env_file:
+      - .env
+    command: ["node", "dist/scripts/migrate.js"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - notzara_net
+
+  app:
+    build:
+      context: .
+      target: runner
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      HOSTNAME: 0.0.0.0
+      PORT: ${PORT:-3000}
+    ports:
+      - "${PORT:-3000}:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/healthz').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+    networks:
+      - notzara_net
+
+  worker:
+    build:
+      context: .
+      target: runner
+    env_file:
+      - .env
+    command: ["node", "dist/worker/index.js"]
+    environment:
+      NODE_ENV: production
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3001/healthz').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - notzara_net
+
+  tools:
+    build:
+      context: .
+      target: tester
+    profiles:
+      - tools
+    env_file:
+      - .env
+    environment:
+      APP_BASE_URL: http://app:3000
+    command: ["npm", "run", "typecheck"]
+    networks:
+      - notzara_net
+
+volumes:
+  pgdata:
+
+networks:
+  notzara_net:
+    driver: bridge

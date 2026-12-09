@@ -1,0 +1,39 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "module": "CommonJS",
+    "moduleResolution": "Node",
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitReturns": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "sourceMap": false,
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["./src/*"]
+    }
+  },
+  "include": [
+    "src/types/**/*.d.ts",
+    "src/worker/**/*.ts",
+    "src/scripts/**/*.ts",
+    "src/lib/env.ts",
+    "src/lib/db.ts",
+    "src/lib/pey/**/*.ts",
+    "src/lib/webhooks/**/*.ts",
+    "src/lib/openapi/**/*.ts",
+    "src/lib/http/problem-core.ts",
+    "src/lib/http/dto-primitives.ts",
+    "src/modules/purchases/domain/split.ts",
+    "src/modules/payer-links/domain/token.ts",
+    "src/modules/progress/domain/events.ts"
+  ],
+  "exclude": ["node_modules", ".next", "dist"]
+}
