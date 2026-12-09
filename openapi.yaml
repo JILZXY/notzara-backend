@@ -1,0 +1,4681 @@
+openapi: 3.1.0
+info:
+  title: Notzara Backend API
+  version: 1.0.0
+  description: >
+    Contrato API OpenAPI 3.1 completo de Notzara (Sondas operativas, Auth/Roles/Comercio,
+    Catálogo, Planes, Suscripciones, Personas, Compras, Aportaciones, Enlaces de Pago y
+    Comprobante CU-21, Solicitudes CoDi, Recordatorios, Webhooks Standard Webhooks,
+    Conciliación CU-17, Entrega CU-09, Unidades Solidarias CU-10/CU-26, Cuotas CU-11,
+    Revisión CU-12, Salud/Auditoría/Exportación CSV CU-22/CU-24 y Avance en vivo SSE CU-08).
+
+servers:
+  - url: http://localhost:3000
+    description: Entorno local Docker Compose
+
+paths:
+  /healthz:
+    get:
+      operationId: getHealthz
+      summary: Liveness probe del servicio app
+      tags:
+        - Operations
+      security: []
+      responses:
+        "200":
+          description: Servicio vivo
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+
+  /readyz:
+    get:
+      operationId: getReadyz
+      summary: Readiness probe con verificación de PostgreSQL
+      tags:
+        - Operations
+      security: []
+      responses:
+        "200":
+          description: Servicio listo y base de datos accesible
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadinessResponse"
+        "503":
+          description: Dependencia crítica no disponible
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadinessResponse"
+
+  /api/v1/auth/session:
+    post:
+      operationId: createDevSession
+      summary: Inicia sesión en modo fake de desarrollo y emite token/cookie HttpOnly
+      tags:
+        - Identity
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateFakeSessionRequest"
+      responses:
+        "200":
+          description: Sesión iniciada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+    delete:
+      operationId: clearSession
+      summary: Cierra la sesión actual limpiando la cookie
+      tags:
+        - Identity
+      security: []
+      responses:
+        "200":
+          description: Sesión cerrada
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - status
+                properties:
+                  status:
+                    type: string
+                    enum: ["signed_out"]
+
+  /api/v1/auth/me:
+    get:
+      operationId: getCurrentUser
+      summary: Obtiene el usuario autenticado y sus comercios activos
+      tags:
+        - Identity
+      security:
+        - merchantSession: []
+      responses:
+        "200":
+          description: Identidad actual y membresías
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthMeResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/merchants:
+    get:
+      operationId: listUserMerchants
+      summary: Lista los comercios en los que el usuario tiene membresía activa
+      tags:
+        - Merchants
+      security:
+        - merchantSession: []
+      responses:
+        "200":
+          description: Lista de comercios del usuario
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/UserMerchant"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+    post:
+      operationId: createMerchant
+      summary: Registra un nuevo comercio (nace incomplete con el usuario como owner)
+      tags:
+        - Merchants
+      security:
+        - merchantSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateMerchantRequest"
+      responses:
+        "201":
+          description: Comercio creado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateMerchantResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/merchants/current:
+    get:
+      operationId: getCurrentMerchant
+      summary: Obtiene el comercio activo seleccionado por X-Merchant-Id
+      tags:
+        - Merchants
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+      responses:
+        "200":
+          description: Datos del comercio actual
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Merchant"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+    patch:
+      operationId: updateCurrentMerchant
+      summary: Actualiza nombre o zona horaria del comercio (owner/admin)
+      tags:
+        - Merchants
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMerchantRequest"
+      responses:
+        "200":
+          description: Comercio actualizado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Merchant"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/members:
+    get:
+      operationId: listMerchantMembers
+      summary: Lista los miembros del comercio actual
+      tags:
+        - Identity
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+      responses:
+        "200":
+          description: Miembros del comercio
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/MerchantMember"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+    post:
+      operationId: addMerchantMember
+      summary: Agrega un miembro al comercio (solo owner)
+      tags:
+        - Identity
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddMemberRequest"
+      responses:
+        "201":
+          description: Miembro agregado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MerchantMember"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "409":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/members/{memberId}:
+    patch:
+      operationId: updateMerchantMember
+      summary: Cambia rol o revoca acceso de un miembro (solo owner)
+      tags:
+        - Identity
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: memberId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMemberRequest"
+      responses:
+        "200":
+          description: Miembro actualizado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MerchantMember"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+        "409":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/bank-accounts:
+    get:
+      operationId: listBankAccounts
+      summary: Lista las cuentas receptoras del comercio
+      tags:
+        - BankAccounts
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+      responses:
+        "200":
+          description: Cuentas receptoras
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/BankAccount"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+    post:
+      operationId: registerBankAccount
+      summary: Registra una cuenta receptora en estado pending (solo owner)
+      tags:
+        - BankAccounts
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateBankAccountRequest"
+      responses:
+        "201":
+          description: Cuenta receptora registrada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BankAccount"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "409":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/bank-accounts/{bankAccountId}:
+    patch:
+      operationId: renameBankAccount
+      summary: Actualiza el alias de una cuenta receptora (solo owner)
+      tags:
+        - BankAccounts
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: bankAccountId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateBankAccountRequest"
+      responses:
+        "200":
+          description: Cuenta actualizada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BankAccount"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/bank-accounts/{bankAccountId}/activate:
+    post:
+      operationId: activateBankAccount
+      summary: Activa una cuenta receptora y desactiva la anterior (solo owner)
+      tags:
+        - BankAccounts
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: bankAccountId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Cuenta activada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BankAccount"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/bank-accounts/{bankAccountId}/deactivate:
+    post:
+      operationId: deactivateBankAccount
+      summary: Desactiva una cuenta receptora (solo owner)
+      tags:
+        - BankAccounts
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: bankAccountId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Cuenta desactivada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BankAccount"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/products:
+    get:
+      operationId: listProducts
+      summary: Lista productos del comercio con paginación por cursor
+      tags:
+        - Catalog
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/CursorParam"
+      responses:
+        "200":
+          description: Página de productos
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductPage"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+    post:
+      operationId: createProduct
+      summary: Crea un producto estándar o elegible solidario (owner/admin)
+      tags:
+        - Catalog
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateProductRequest"
+      responses:
+        "201":
+          description: Producto creado
+          headers:
+            ETag:
+              $ref: "#/components/headers/ResourceETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Product"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/products/{productId}:
+    get:
+      operationId: getProduct
+      summary: Obtiene un producto por ID con encabezado ETag
+      tags:
+        - Catalog
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: productId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Producto encontrado
+          headers:
+            ETag:
+              $ref: "#/components/headers/ResourceETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Product"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+    patch:
+      operationId: updateProduct
+      summary: Actualiza o desactiva un producto (requiere If-Match, owner/admin)
+      tags:
+        - Catalog
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - $ref: "#/components/parameters/IfMatchHeader"
+        - name: productId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProductRequest"
+      responses:
+        "200":
+          description: Producto actualizado
+          headers:
+            ETag:
+              $ref: "#/components/headers/ResourceETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Product"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+        "412":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/plans:
+    get:
+      operationId: listPlans
+      summary: Lista planes de cuota del comercio con paginación por cursor
+      tags:
+        - Plans
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/CursorParam"
+      responses:
+        "200":
+          description: Página de planes
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlanPage"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+    post:
+      operationId: createPlan
+      summary: Crea un plan de cuota mensual con día 1-28 (owner/admin)
+      tags:
+        - Plans
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePlanRequest"
+      responses:
+        "201":
+          description: Plan creado
+          headers:
+            ETag:
+              $ref: "#/components/headers/ResourceETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Plan"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/plans/{planId}:
+    get:
+      operationId: getPlan
+      summary: Obtiene un plan por ID con encabezado ETag
+      tags:
+        - Plans
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: planId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Plan encontrado
+          headers:
+            ETag:
+              $ref: "#/components/headers/ResourceETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Plan"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+    patch:
+      operationId: updatePlan
+      summary: Actualiza o desactiva un plan (requiere If-Match, owner/admin)
+      tags:
+        - Plans
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - $ref: "#/components/parameters/IfMatchHeader"
+        - name: planId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdatePlanRequest"
+      responses:
+        "200":
+          description: Plan actualizado
+          headers:
+            ETag:
+              $ref: "#/components/headers/ResourceETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Plan"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+        "412":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/subscriptions:
+    get:
+      operationId: listSubscriptions
+      summary: Lista suscripciones del comercio con paginación por cursor
+      tags:
+        - Plans
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/CursorParam"
+      responses:
+        "200":
+          description: Página de suscripciones
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubscriptionPage"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+    post:
+      operationId: createSubscription
+      summary: Da de alta una suscripción única viva plan + beneficiario (owner/admin)
+      tags:
+        - Plans
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSubscriptionRequest"
+      responses:
+        "201":
+          description: Suscripción creada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Subscription"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+        "409":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/subscriptions/{subscriptionId}:
+    get:
+      operationId: getSubscription
+      summary: Obtiene una suscripción por ID
+      tags:
+        - Plans
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: subscriptionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Suscripción encontrada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Subscription"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+    patch:
+      operationId: updateSubscription
+      summary: Pausa, reanuda, da de baja o reasigna pagador de una suscripción (owner/admin)
+      tags:
+        - Plans
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: subscriptionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSubscriptionRequest"
+      responses:
+        "200":
+          description: Suscripción actualizada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Subscription"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+        "409":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/people:
+    get:
+      operationId: listPeople
+      summary: Lista personas del comercio con paginación por cursor
+      tags:
+        - People
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/CursorParam"
+      responses:
+        "200":
+          description: Página de personas
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonPage"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+    post:
+      operationId: createPerson
+      summary: Registra una persona pagadora o beneficiaria sin cuenta Notzara
+      tags:
+        - People
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePersonRequest"
+      responses:
+        "201":
+          description: Persona creada
+          headers:
+            ETag:
+              $ref: "#/components/headers/ResourceETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Person"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "409":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/people/{personId}:
+    get:
+      operationId: getPerson
+      summary: Obtiene una persona por ID con encabezado ETag
+      tags:
+        - People
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: personId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Persona encontrada
+          headers:
+            ETag:
+              $ref: "#/components/headers/ResourceETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Person"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+    patch:
+      operationId: updatePerson
+      summary: Actualiza datos de contacto de una persona (requiere If-Match)
+      tags:
+        - People
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - $ref: "#/components/parameters/IfMatchHeader"
+        - name: personId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdatePersonRequest"
+      responses:
+        "200":
+          description: Persona actualizada
+          headers:
+            ETag:
+              $ref: "#/components/headers/ResourceETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Person"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+        "409":
+          $ref: "#/components/responses/ProblemResponse"
+        "412":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/people/{personId}/anonymize:
+    post:
+      operationId: anonymizePerson
+      summary: Anonimiza datos de contacto conservando finanzas y auditoría (owner/admin)
+      tags:
+        - People
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: personId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Persona anonimizada y consentimientos revocados
+          headers:
+            ETag:
+              $ref: "#/components/headers/ResourceETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Person"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/people/{personId}/consents:
+    get:
+      operationId: listPersonConsents
+      summary: Lista consentimientos de una persona por finalidad
+      tags:
+        - People
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: personId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Consentimientos de la persona
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Consent"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+    post:
+      operationId: grantPersonConsent
+      summary: Registra un consentimiento vigente único por persona y finalidad
+      tags:
+        - People
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: personId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateConsentRequest"
+      responses:
+        "201":
+          description: Consentimiento registrado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Consent"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+        "409":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/people/{personId}/consents/{consentId}/revoke:
+    post:
+      operationId: revokePersonConsent
+      summary: Retira un consentimiento vigente de una persona
+      tags:
+        - People
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: personId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: consentId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Consentimiento retirado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Consent"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/purchases:
+    get:
+      operationId: listPurchases
+      summary: Lista compras del comercio con paginación por cursor
+      tags:
+        - Purchases
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/CursorParam"
+      responses:
+        "200":
+          description: Página de compras
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PurchasePage"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+    post:
+      operationId: createPurchase
+      summary: Crea una compra idempotente con snapshot de ítems y partes iguales (sin llamar a Pey)
+      tags:
+        - Purchases
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePurchaseRequest"
+      responses:
+        "201":
+          description: Compra creada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PurchaseDetail"
+        "200":
+          description: Compra existente devuelta por Idempotency-Key
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PurchaseDetail"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+        "409":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/purchases/{purchaseId}:
+    get:
+      operationId: getPurchase
+      summary: Obtiene el detalle de una compra con sus ítems y aportaciones
+      tags:
+        - Purchases
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: purchaseId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Compra encontrada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PurchaseDetail"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/purchases/{purchaseId}/progress:
+    get:
+      operationId: getPurchaseProgress
+      summary: Consulta el avance confirmado, pendiente y faltante de una compra
+      tags:
+        - Purchases
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: purchaseId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Avance de la compra
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PurchaseProgress"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/purchases/{purchaseId}/events:
+    get:
+      operationId: streamPurchaseProgressEvents
+      summary: Stream SSE en vivo de cambios de avance de una compra (CU-08)
+      description: >
+        Suscribe al cliente a notificaciones en vivo (`progress`, `paid`, `review_opened`,
+        `delivered`) respaldadas por PostgreSQL `LISTEN/NOTIFY` (`notzara_progress`)
+        filtradas por comercio y compra. El payload SSE contiene únicamente identificadores,
+        estado y `re_read_url`; la fuente de verdad financiera sigue siendo `GET /api/v1/purchases/{purchaseId}/progress`.
+      tags:
+        - Purchases
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: purchaseId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: Last-Event-ID
+          in: header
+          required: false
+          description: Último ID de evento recibido para sincronización al reconectar
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Stream SSE (`text/event-stream`) con eventos `progress`, `paid`, `review_opened` y `delivered`
+          content:
+            text/event-stream:
+              schema:
+                $ref: "#/components/schemas/PurchaseProgressSseEvent"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/purchases/{purchaseId}/cancel:
+    post:
+      operationId: cancelPurchase
+      summary: Cancela una compra sin pagos o la envía a Revisión según RN-26
+      tags:
+        - Purchases
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: purchaseId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CancelPurchaseRequest"
+      responses:
+        "200":
+          description: Resultado de la cancelación
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CancelPurchaseResult"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/contributions/{contributionId}:
+    patch:
+      operationId: reassignContributionPayer
+      summary: Reasigna el pagador de una aportación pendiente (RF-41)
+      tags:
+        - Contributions
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: contributionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateContributionRequest"
+      responses:
+        "200":
+          description: Aportación actualizada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Contribution"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+        "409":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/contributions/{contributionId}/payer-links:
+    get:
+      operationId: listContributionPayerLinks
+      summary: Lista enlaces de pago emitidos para una aportación (sin token ni hash)
+      tags:
+        - PayerLinks
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: contributionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Lista de enlaces
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PayerLink"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+    post:
+      operationId: issueContributionPayerLink
+      summary: Emite un enlace de pago (>=128 bits, solo hash en BD; token se devuelve una vez)
+      tags:
+        - PayerLinks
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: contributionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePayerLinkRequest"
+      responses:
+        "201":
+          description: Enlace emitido
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IssuedPayerLink"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/payer-links/{payerLinkId}/revoke:
+    post:
+      operationId: revokePayerLink
+      summary: Revoca un enlace de pago existente
+      tags:
+        - PayerLinks
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: payerLinkId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Enlace revocado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PayerLink"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/pay/{token}:
+    get:
+      operationId: openPublicPayerLink
+      summary: Abre el enlace de pago sin cuenta mostrando concepto y monto de la aportación
+      tags:
+        - PayerPublic
+      security:
+        - payerLinkToken: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Detalle público mínimo de la aportación
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicPayerLinkView"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+        "410":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/pay/{token}/consent:
+    post:
+      operationId: grantConsentViaPublicPayerLink
+      summary: Registra consentimiento del pagador/familiar desde el enlace de pago
+      tags:
+        - PayerPublic
+      security:
+        - payerLinkToken: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PublicConsentRequest"
+      responses:
+        "201":
+          description: Consentimiento registrado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Consent"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+        "410":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/contributions/{contributionId}/payment-requests:
+    get:
+      operationId: listContributionPaymentRequests
+      summary: Lista las solicitudes CoDi generadas para una aportación
+      tags:
+        - Payments
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: contributionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Lista de solicitudes de cobro
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PaymentRequest"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+    post:
+      operationId: createContributionPaymentRequest
+      summary: Crea una solicitud CoDi (QR o push) para una aportación pendiente con cuenta receptora activa
+      tags:
+        - Payments
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: contributionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePaymentRequestInput"
+      responses:
+        "201":
+          description: Solicitud de cobro creada en Pey (estado requested)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentRequest"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+        "409":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+        "503":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/contributions/{contributionId}/remind:
+    post:
+      operationId: remindContribution
+      summary: Encola un recordatorio acotado (máximo 3) previa verificación de consentimiento payment_reminder
+      tags:
+        - Payments
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: contributionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "201":
+          description: Recordatorio encolado en outbox
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReminderResult"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+        "429":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/pay/{token}/payment-requests:
+    post:
+      operationId: createPublicPaymentRequest
+      summary: Crea o reutiliza la solicitud CoDi viva al abrir el enlace de pago (QR con 600 s por defecto)
+      tags:
+        - PayerPublic
+      security:
+        - payerLinkToken: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePaymentRequestInput"
+      responses:
+        "200":
+          description: Solicitud CoDi viva reutilizada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicPaymentRequest"
+        "201":
+          description: Nueva solicitud CoDi creada al abrir el enlace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicPaymentRequest"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+        "409":
+          $ref: "#/components/responses/ProblemResponse"
+        "410":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+        "503":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/pay/{token}/receipt:
+    get:
+      operationId: getPublicPayerReceipt
+      summary: Emite el comprobante de pago mínimo para el pagador sin cuenta una vez confirmada la aportación (RF-44 / CU-21)
+      tags:
+        - PayerPublic
+      security:
+        - payerLinkToken: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Comprobante de pago confirmado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicReceipt"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+        "409":
+          $ref: "#/components/responses/ProblemResponse"
+        "410":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/payment-requests/unknown:
+    get:
+      operationId: listUnknownPaymentRequests
+      summary: Lista las solicitudes en estado creation_unknown del comercio activo para conciliación (CU-17)
+      tags:
+        - Payments
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+      responses:
+        "200":
+          description: Lista de solicitudes en estado creation_unknown
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PaymentRequest"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/payment-requests/{paymentRequestId}/reconcile:
+    post:
+      operationId: reconcileUnknownPaymentRequest
+      summary: Concilia una solicitud creation_unknown consultando al proveedor sin crear otro cobro (CU-17; solo owner/admin)
+      tags:
+        - Payments
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: paymentRequestId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Resultado de la conciliación
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReconcilePaymentRequestResult"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/purchases/{purchaseId}/delivery:
+    get:
+      operationId: getPurchaseDelivery
+      summary: Consulta el registro de entrega de una compra (CU-09)
+      tags:
+        - Delivery
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: purchaseId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Registro de entrega existente
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Delivery"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+    post:
+      operationId: registerPurchaseDelivery
+      summary: Registra la entrega única de una compra paid (idempotente si ya está delivered; CU-09/RF-23/RN-14)
+      tags:
+        - Delivery
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: purchaseId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterDeliveryRequest"
+      responses:
+        "200":
+          description: Entrega ya registrada previamente (idempotente)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegisterDeliveryResult"
+        "201":
+          description: Entrega registrada y compra transicionada a delivered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegisterDeliveryResult"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/solidary-units:
+    get:
+      operationId: listSolidaryUnits
+      summary: Lista unidades solidarias del comercio sin exponer identidad del aportante/beneficiario (CU-10/RN-15)
+      tags:
+        - Solidary
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/CursorParam"
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/SolidaryUnitStatus"
+      responses:
+        "200":
+          description: Página de unidades solidarias
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - items
+                  - next_cursor
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/SolidaryUnit"
+                  next_cursor:
+                    type: ["string", "null"]
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/solidary-units/redeem:
+    post:
+      operationId: redeemSolidaryUnit
+      summary: Canjea atómicamente una unidad solidaria available una sola vez por código (CU-10/RN-14)
+      tags:
+        - Solidary
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RedeemSolidaryUnitRequest"
+      responses:
+        "200":
+          description: Unidad solidaria canjeada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SolidaryUnit"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+        "409":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/solidary-units/{unitId}/void:
+    post:
+      operationId: voidSolidaryUnit
+      summary: Anula una unidad solidaria available (solo owner/admin; CU-26)
+      tags:
+        - Solidary
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: unitId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VoidSolidaryUnitRequest"
+      responses:
+        "200":
+          description: Unidad solidaria anulada (estado void)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SolidaryUnit"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+        "409":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/subscriptions/{subscriptionId}/installments:
+    post:
+      operationId: generateSubscriptionInstallment
+      summary: Genera de forma idempotente la cuota (compra+aportación sin cobro CoDi) de una suscripción para un periodo (CU-11/RN-09/RN-17)
+      tags:
+        - Installments
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+        - name: subscriptionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenerateSubscriptionInstallmentRequest"
+      responses:
+        "200":
+          description: Cuota del periodo ya generada previamente (idempotente)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenerateSubscriptionInstallmentResult"
+        "201":
+          description: Nueva cuota del periodo generada (con 0 solicitudes de cobro CoDi)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenerateSubscriptionInstallmentResult"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/installments/generate:
+    post:
+      operationId: generateDueInstallments
+      summary: Genera de forma idempotente todas las cuotas del comercio cuyo billing_day coincide con target_date (CU-11)
+      tags:
+        - Installments
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenerateBatchInstallmentsRequest"
+      responses:
+        "200":
+          description: Resumen idempotente de cuotas generadas
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenerateBatchInstallmentsResult"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/reviews:
+    get:
+      operationId: listReviewCases
+      summary: Lista la cola de casos de revisión del comercio (excedentes, discrepancias, huérfanos; CU-12)
+      tags:
+        - Reviews
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/CursorParam"
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/ReviewStatus"
+        - name: reason
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/ReviewReason"
+      responses:
+        "200":
+          description: Página de casos de revisión
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - items
+                  - next_cursor
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ReviewCase"
+                  next_cursor:
+                    type: ["string", "null"]
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/reviews/{reviewCaseId}:
+    get:
+      operationId: getReviewCase
+      summary: Obtiene el detalle de un caso de revisión del comercio (CU-12)
+      tags:
+        - Reviews
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: reviewCaseId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Caso de revisión
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReviewCase"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/reviews/{reviewCaseId}/resolve:
+    post:
+      operationId: resolveReviewCase
+      summary: Resuelve un caso de revisión con trazabilidad en auditoría (solo owner/admin; devoluciones solo offline RN-18)
+      tags:
+        - Reviews
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: reviewCaseId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResolveReviewRequest"
+      responses:
+        "200":
+          description: Caso resuelto con auditoría
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReviewCase"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "404":
+          $ref: "#/components/responses/ProblemResponse"
+        "409":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/health/operations:
+    get:
+      operationId: getOperationalHealth
+      summary: Panel de salud operativa del comercio (dudosos, unmatched, outbox muerto, revisiones y cadena de auditoría; solo owner/admin; CU-24)
+      tags:
+        - Platform
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+      responses:
+        "200":
+          description: Métricas operativas del comercio y verificación de auditoría
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OperationalHealth"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/audit/verify:
+    get:
+      operationId: verifyAuditChain
+      summary: Verifica la integridad criptográfica de la cadena de auditoría del comercio (solo owner/admin)
+      tags:
+        - Platform
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+      responses:
+        "200":
+          description: Resultado de la verificación de cadena hash
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditChainVerification"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/audit/events:
+    get:
+      operationId: listAuditEvents
+      summary: Lista eventos de auditoría del comercio ordenados por secuencia descendente (solo owner/admin)
+      tags:
+        - Platform
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/CursorParam"
+        - name: action
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Página de eventos de auditoría
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - items
+                  - next_cursor
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AuditEvent"
+                  next_cursor:
+                    type: ["string", "null"]
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/exports/payments.csv:
+    get:
+      operationId: exportPaymentsCsv
+      summary: Exporta pagos confirmados del comercio en CSV (montos en centavos enteros, sin campos del proveedor; solo owner/admin; RF-45 / CU-22)
+      tags:
+        - Platform
+      security:
+        - merchantSession: []
+      parameters:
+        - $ref: "#/components/parameters/MerchantIdHeader"
+        - name: period
+          in: query
+          required: false
+          description: Periodo YYYY-MM en America/Mexico_City
+          schema:
+            type: string
+            pattern: "^[0-9]{4}-(0[1-9]|1[0-2])$"
+        - name: from
+          in: query
+          required: false
+          description: Fecha inicial YYYY-MM-DD (America/Mexico_City)
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: false
+          description: Fecha final inclusiva YYYY-MM-DD (America/Mexico_City)
+          schema:
+            type: string
+            format: date
+      responses:
+        "200":
+          description: Archivo CSV RFC 4180 con pagos confirmados
+          content:
+            text/csv:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+webhooks:
+  peyPaymentEvent:
+    x-webhook-path: /api/webhooks/pey
+    post:
+      operationId: receivePeyWebhook
+      summary: Webhook entrante de Pey validando Standard Webhooks sobre cuerpo crudo y conciliando fuera de transacción (CU-07)
+      tags:
+        - Webhooks
+      security:
+        - peyWebhookSignature: []
+      parameters:
+        - name: webhook-id
+          in: header
+          required: true
+          schema:
+            type: string
+        - name: webhook-timestamp
+          in: header
+          required: true
+          schema:
+            type: string
+        - name: webhook-signature
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "200":
+          description: Webhook verificado y procesado o deduplicado idempotentemente
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookAckResponse"
+        "202":
+          description: Webhook firmado almacenado en estado received para reproceso asíncrono cuando la verificación con proveedor no estuvo disponible
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookAckResponse"
+        "400":
+          $ref: "#/components/responses/ProblemResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+components:
+  securitySchemes:
+    merchantSession:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Sesión autenticada de miembro del comercio
+    payerLinkToken:
+      type: apiKey
+      in: path
+      name: token
+      description: Token opaco de enlace de pagador sin cuenta (solo hash almacenado en BD)
+    peyWebhookSignature:
+      type: apiKey
+      in: header
+      name: webhook-signature
+      description: Firma Standard Webhooks para webhooks entrantes de Pey
+
+  parameters:
+    MerchantIdHeader:
+      name: X-Merchant-Id
+      in: header
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: Identificador del comercio activo para la transacción con RLS
+    LimitParam:
+      name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+      description: Tamaño de página máximo (1 a 100)
+    CursorParam:
+      name: cursor
+      in: query
+      required: false
+      schema:
+        type: string
+      description: Cursor opaco de paginación
+    IfMatchHeader:
+      name: If-Match
+      in: header
+      required: true
+      schema:
+        type: string
+      description: ETag de versión esperado para control optimista (412 si no coincide)
+    IdempotencyKeyHeader:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+      description: Clave de idempotencia obligatoria en operaciones críticas
+
+  headers:
+    ResourceETag:
+      description: ETag de versión del recurso (ej. "v1")
+      schema:
+        type: string
+
+  responses:
+    ProblemResponse:
+      description: Error RFC 9457 Problem Details
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+
+  schemas:
+    HealthResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - status
+        - service
+        - timestamp
+      properties:
+        status:
+          type: string
+          enum: ["ok"]
+        service:
+          type: string
+          example: notzara-app
+        timestamp:
+          type: string
+          format: date-time
+
+    ReadinessResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - status
+        - checks
+        - timestamp
+      properties:
+        status:
+          type: string
+          enum: ["ok", "error"]
+        checks:
+          type: object
+          additionalProperties: false
+          required:
+            - database
+          properties:
+            database:
+              type: string
+              enum: ["ok", "unavailable"]
+        timestamp:
+          type: string
+          format: date-time
+
+    ProblemDetails:
+      type: object
+      additionalProperties: false
+      required:
+        - type
+        - title
+        - status
+        - detail
+        - instance
+        - code
+        - trace_id
+      properties:
+        type:
+          type: string
+          format: uri-reference
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        code:
+          type: string
+          description: Código de error estable de Notzara
+        trace_id:
+          type: string
+
+    MemberRole:
+      type: string
+      enum: ["owner", "admin", "staff"]
+
+    MemberStatus:
+      type: string
+      enum: ["active", "revoked"]
+
+    MerchantStatus:
+      type: string
+      enum: ["incomplete", "active", "suspended"]
+
+    BankAccountStatus:
+      type: string
+      enum: ["pending", "active", "inactive"]
+
+    SubscriptionStatus:
+      type: string
+      enum: ["active", "paused", "cancelled"]
+
+    ConsentPurpose:
+      type: string
+      enum: ["codi_push", "payment_reminder", "recurring_notice"]
+
+    ConsentChannel:
+      type: string
+      enum: ["payer_link", "web", "in_person"]
+
+    CreateFakeSessionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - auth_subject
+      properties:
+        auth_subject:
+          type: string
+          minLength: 1
+          maxLength: 128
+        email:
+          type: ["string", "null"]
+          format: email
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+
+    AppUser:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - auth_subject
+        - email
+        - display_name
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        auth_subject:
+          type: string
+        email:
+          type: ["string", "null"]
+        display_name:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    UserMerchant:
+      type: object
+      additionalProperties: false
+      required:
+        - merchant_id
+        - member_id
+        - name
+        - status
+        - timezone
+        - role
+        - created_at
+      properties:
+        merchant_id:
+          type: string
+          format: uuid
+        member_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        status:
+          $ref: "#/components/schemas/MerchantStatus"
+        timezone:
+          type: string
+        role:
+          $ref: "#/components/schemas/MemberRole"
+        created_at:
+          type: string
+          format: date-time
+
+    SessionResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - token
+        - expires_at
+        - user
+        - merchants
+      properties:
+        token:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+        user:
+          $ref: "#/components/schemas/AppUser"
+        merchants:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserMerchant"
+
+    AuthMeResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - user
+        - merchants
+      properties:
+        user:
+          $ref: "#/components/schemas/AppUser"
+        merchants:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserMerchant"
+
+    CreateMerchantRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        timezone:
+          type: string
+          minLength: 1
+          maxLength: 64
+
+    UpdateMerchantRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        timezone:
+          type: string
+          minLength: 1
+          maxLength: 64
+
+    Merchant:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - status
+        - timezone
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        status:
+          $ref: "#/components/schemas/MerchantStatus"
+        timezone:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CreateMerchantResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - merchant
+        - member_id
+      properties:
+        merchant:
+          $ref: "#/components/schemas/Merchant"
+        member_id:
+          type: string
+          format: uuid
+
+    AddMemberRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - auth_subject
+        - role
+      properties:
+        auth_subject:
+          type: string
+          minLength: 1
+          maxLength: 128
+        email:
+          type: ["string", "null"]
+          format: email
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        role:
+          $ref: "#/components/schemas/MemberRole"
+
+    UpdateMemberRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        role:
+          $ref: "#/components/schemas/MemberRole"
+        status:
+          $ref: "#/components/schemas/MemberStatus"
+
+    MerchantMember:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - merchant_id
+        - user_id
+        - auth_subject
+        - email
+        - display_name
+        - role
+        - status
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        merchant_id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        auth_subject:
+          type: string
+        email:
+          type: ["string", "null"]
+        display_name:
+          type: string
+        role:
+          $ref: "#/components/schemas/MemberRole"
+        status:
+          $ref: "#/components/schemas/MemberStatus"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CreateBankAccountRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - alias
+        - provider_account_id
+        - clabe_last4
+      properties:
+        alias:
+          type: string
+          minLength: 1
+          maxLength: 80
+        provider_account_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        clabe_last4:
+          type: string
+          pattern: "^[0-9]{4}$"
+        is_test_account:
+          type: boolean
+
+    UpdateBankAccountRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - alias
+      properties:
+        alias:
+          type: string
+          minLength: 1
+          maxLength: 80
+
+    BankAccount:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - merchant_id
+        - provider_account_id
+        - alias
+        - clabe_last4
+        - is_test_account
+        - status
+        - activated_at
+        - deactivated_at
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        merchant_id:
+          type: string
+          format: uuid
+        provider_account_id:
+          type: string
+        alias:
+          type: string
+        clabe_last4:
+          type: string
+          pattern: "^[0-9]{4}$"
+        is_test_account:
+          type: boolean
+        status:
+          $ref: "#/components/schemas/BankAccountStatus"
+        activated_at:
+          type: ["string", "null"]
+          format: date-time
+        deactivated_at:
+          type: ["string", "null"]
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CreateProductRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - price_centavos
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        description:
+          type: ["string", "null"]
+          maxLength: 500
+        price_centavos:
+          type: integer
+          minimum: 1
+        is_solidary_eligible:
+          type: boolean
+        active:
+          type: boolean
+
+    UpdateProductRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        description:
+          type: ["string", "null"]
+          maxLength: 500
+        price_centavos:
+          type: integer
+          minimum: 1
+        is_solidary_eligible:
+          type: boolean
+        active:
+          type: boolean
+
+    Product:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - merchant_id
+        - name
+        - description
+        - price_centavos
+        - is_solidary_eligible
+        - active
+        - version
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        merchant_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: ["string", "null"]
+        price_centavos:
+          type: integer
+          minimum: 1
+        is_solidary_eligible:
+          type: boolean
+        active:
+          type: boolean
+        version:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    ProductPage:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Product"
+        next_cursor:
+          type: ["string", "null"]
+
+    CreatePlanRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - amount_centavos
+        - billing_day
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        amount_centavos:
+          type: integer
+          minimum: 1
+        billing_day:
+          type: integer
+          minimum: 1
+          maximum: 28
+        active:
+          type: boolean
+
+    UpdatePlanRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        amount_centavos:
+          type: integer
+          minimum: 1
+        billing_day:
+          type: integer
+          minimum: 1
+          maximum: 28
+        active:
+          type: boolean
+
+    Plan:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - merchant_id
+        - name
+        - amount_centavos
+        - billing_day
+        - active
+        - version
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        merchant_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        amount_centavos:
+          type: integer
+          minimum: 1
+        billing_day:
+          type: integer
+          minimum: 1
+          maximum: 28
+        active:
+          type: boolean
+        version:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    PlanPage:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Plan"
+        next_cursor:
+          type: ["string", "null"]
+
+    CreateSubscriptionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - plan_id
+        - beneficiary_person_id
+      properties:
+        plan_id:
+          type: string
+          format: uuid
+        beneficiary_person_id:
+          type: string
+          format: uuid
+        payer_person_id:
+          type: ["string", "null"]
+          format: uuid
+
+    UpdateSubscriptionRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        payer_person_id:
+          type: ["string", "null"]
+          format: uuid
+        status:
+          $ref: "#/components/schemas/SubscriptionStatus"
+
+    Subscription:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - merchant_id
+        - plan_id
+        - beneficiary_person_id
+        - payer_person_id
+        - status
+        - started_at
+        - paused_at
+        - cancelled_at
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        merchant_id:
+          type: string
+          format: uuid
+        plan_id:
+          type: string
+          format: uuid
+        beneficiary_person_id:
+          type: string
+          format: uuid
+        payer_person_id:
+          type: ["string", "null"]
+          format: uuid
+        status:
+          $ref: "#/components/schemas/SubscriptionStatus"
+        started_at:
+          type: string
+          format: date-time
+        paused_at:
+          type: ["string", "null"]
+          format: date-time
+        cancelled_at:
+          type: ["string", "null"]
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    SubscriptionPage:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Subscription"
+        next_cursor:
+          type: ["string", "null"]
+
+    CreatePersonRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - display_name
+      properties:
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        phone_e164:
+          type: ["string", "null"]
+          pattern: "^\\+[1-9][0-9]{7,14}$"
+        email:
+          type: ["string", "null"]
+          format: email
+
+    UpdatePersonRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        phone_e164:
+          type: ["string", "null"]
+          pattern: "^\\+[1-9][0-9]{7,14}$"
+        email:
+          type: ["string", "null"]
+          format: email
+
+    Person:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - merchant_id
+        - display_name
+        - phone_e164
+        - email
+        - anonymized_at
+        - version
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        merchant_id:
+          type: string
+          format: uuid
+        display_name:
+          type: string
+        phone_e164:
+          type: ["string", "null"]
+        email:
+          type: ["string", "null"]
+        anonymized_at:
+          type: ["string", "null"]
+          format: date-time
+        version:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    PersonPage:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Person"
+        next_cursor:
+          type: ["string", "null"]
+
+    CreateConsentRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - purpose
+        - channel
+        - policy_version
+      properties:
+        purpose:
+          $ref: "#/components/schemas/ConsentPurpose"
+        channel:
+          $ref: "#/components/schemas/ConsentChannel"
+        policy_version:
+          type: string
+          minLength: 1
+          maxLength: 64
+
+    Consent:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - merchant_id
+        - person_id
+        - purpose
+        - channel
+        - policy_version
+        - granted_at
+        - revoked_at
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        merchant_id:
+          type: string
+          format: uuid
+        person_id:
+          type: string
+          format: uuid
+        purpose:
+          $ref: "#/components/schemas/ConsentPurpose"
+        channel:
+          $ref: "#/components/schemas/ConsentChannel"
+        policy_version:
+          type: string
+        granted_at:
+          type: string
+          format: date-time
+        revoked_at:
+          type: ["string", "null"]
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+
+    PurchaseKind:
+      type: string
+      enum: ["standard", "solidary", "installment"]
+
+    PurchaseStatus:
+      type: string
+      enum: ["open", "partial", "paid", "delivered", "cancelled", "expired", "review"]
+
+    ContributionStatus:
+      type: string
+      enum: ["pending", "paid", "review", "cancelled"]
+
+    PurchaseItemInput:
+      type: object
+      additionalProperties: false
+      properties:
+        product_id:
+          type: string
+          format: uuid
+        product_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        unit_price_centavos:
+          type: integer
+          minimum: 1
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 1000
+
+    CreatePurchaseRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        kind:
+          type: string
+          enum: ["standard", "solidary"]
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/PurchaseItemInput"
+        parts_count:
+          type: integer
+          minimum: 1
+          maximum: 20
+        beneficiary_person_id:
+          type: ["string", "null"]
+          format: uuid
+        payer_person_ids:
+          type: array
+          items:
+            type: ["string", "null"]
+            format: uuid
+        concept:
+          type: string
+          minLength: 1
+          maxLength: 120
+        expires_in_seconds:
+          type: integer
+          minimum: 360
+          maximum: 604800
+
+    CancelPurchaseRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 240
+
+    CancelPurchaseResult:
+      type: object
+      additionalProperties: false
+      required:
+        - purchase_id
+        - status
+        - review_case_id
+      properties:
+        purchase_id:
+          type: string
+          format: uuid
+        status:
+          $ref: "#/components/schemas/PurchaseStatus"
+        review_case_id:
+          type: ["string", "null"]
+          format: uuid
+
+    PurchaseItem:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - merchant_id
+        - purchase_id
+        - product_id
+        - product_name
+        - quantity
+        - unit_price_centavos
+        - line_total_centavos
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        merchant_id:
+          type: string
+          format: uuid
+        purchase_id:
+          type: string
+          format: uuid
+        product_id:
+          type: ["string", "null"]
+          format: uuid
+        product_name:
+          type: string
+        quantity:
+          type: integer
+          minimum: 1
+        unit_price_centavos:
+          type: integer
+          minimum: 1
+        line_total_centavos:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          format: date-time
+
+    UpdateContributionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - payer_person_id
+      properties:
+        payer_person_id:
+          type: ["string", "null"]
+          format: uuid
+
+    Contribution:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - merchant_id
+        - purchase_id
+        - payer_person_id
+        - sequence_no
+        - amount_centavos
+        - concept
+        - status
+        - paid_at
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        merchant_id:
+          type: string
+          format: uuid
+        purchase_id:
+          type: string
+          format: uuid
+        payer_person_id:
+          type: ["string", "null"]
+          format: uuid
+        sequence_no:
+          type: integer
+          minimum: 1
+        amount_centavos:
+          type: integer
+          minimum: 1
+        concept:
+          type: string
+          maxLength: 40
+        status:
+          $ref: "#/components/schemas/ContributionStatus"
+        paid_at:
+          type: ["string", "null"]
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    Purchase:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - merchant_id
+        - kind
+        - status
+        - total_centavos
+        - beneficiary_person_id
+        - subscription_id
+        - period_key
+        - idempotency_key
+        - concept
+        - expires_at
+        - paid_at
+        - delivered_at
+        - cancelled_at
+        - cancel_reason
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        merchant_id:
+          type: string
+          format: uuid
+        kind:
+          $ref: "#/components/schemas/PurchaseKind"
+        status:
+          $ref: "#/components/schemas/PurchaseStatus"
+        total_centavos:
+          type: integer
+          minimum: 1
+        beneficiary_person_id:
+          type: ["string", "null"]
+          format: uuid
+        subscription_id:
+          type: ["string", "null"]
+          format: uuid
+        period_key:
+          type: ["string", "null"]
+        idempotency_key:
+          type: ["string", "null"]
+        concept:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+        paid_at:
+          type: ["string", "null"]
+          format: date-time
+        delivered_at:
+          type: ["string", "null"]
+          format: date-time
+        cancelled_at:
+          type: ["string", "null"]
+          format: date-time
+        cancel_reason:
+          type: ["string", "null"]
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    PurchasePage:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Purchase"
+        next_cursor:
+          type: ["string", "null"]
+
+    PurchaseDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - merchant_id
+        - kind
+        - status
+        - total_centavos
+        - beneficiary_person_id
+        - subscription_id
+        - period_key
+        - idempotency_key
+        - concept
+        - expires_at
+        - paid_at
+        - delivered_at
+        - cancelled_at
+        - cancel_reason
+        - created_at
+        - updated_at
+        - items
+        - contributions
+      properties:
+        id:
+          type: string
+          format: uuid
+        merchant_id:
+          type: string
+          format: uuid
+        kind:
+          $ref: "#/components/schemas/PurchaseKind"
+        status:
+          $ref: "#/components/schemas/PurchaseStatus"
+        total_centavos:
+          type: integer
+          minimum: 1
+        beneficiary_person_id:
+          type: ["string", "null"]
+          format: uuid
+        subscription_id:
+          type: ["string", "null"]
+          format: uuid
+        period_key:
+          type: ["string", "null"]
+        idempotency_key:
+          type: ["string", "null"]
+        concept:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+        paid_at:
+          type: ["string", "null"]
+          format: date-time
+        delivered_at:
+          type: ["string", "null"]
+          format: date-time
+        cancelled_at:
+          type: ["string", "null"]
+          format: date-time
+        cancel_reason:
+          type: ["string", "null"]
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PurchaseItem"
+        contributions:
+          type: array
+          items:
+            $ref: "#/components/schemas/Contribution"
+
+    PurchaseProgress:
+      type: object
+      additionalProperties: false
+      required:
+        - purchase_id
+        - merchant_id
+        - kind
+        - status
+        - total_centavos
+        - confirmed_centavos
+        - pending_requested_centavos
+        - remaining_centavos
+        - total_contributions
+        - paid_contributions
+        - expires_at
+        - paid_at
+        - delivered_at
+        - created_at
+        - contributions
+      properties:
+        purchase_id:
+          type: string
+          format: uuid
+        merchant_id:
+          type: string
+          format: uuid
+        kind:
+          $ref: "#/components/schemas/PurchaseKind"
+        status:
+          $ref: "#/components/schemas/PurchaseStatus"
+        total_centavos:
+          type: integer
+          minimum: 1
+        confirmed_centavos:
+          type: integer
+          minimum: 0
+        pending_requested_centavos:
+          type: integer
+          minimum: 0
+        remaining_centavos:
+          type: integer
+          minimum: 0
+        total_contributions:
+          type: integer
+          minimum: 0
+        paid_contributions:
+          type: integer
+          minimum: 0
+        expires_at:
+          type: string
+          format: date-time
+        paid_at:
+          type: ["string", "null"]
+          format: date-time
+        delivered_at:
+          type: ["string", "null"]
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        contributions:
+          type: array
+          items:
+            $ref: "#/components/schemas/Contribution"
+
+    PurchaseProgressSseEvent:
+      type: object
+      additionalProperties: false
+      required:
+        - purchase_id
+        - event
+        - status
+        - source
+        - re_read_url
+        - emitted_at
+      properties:
+        purchase_id:
+          type: string
+          format: uuid
+        event:
+          type: string
+          enum:
+            - progress
+            - paid
+            - review_opened
+            - delivered
+        status:
+          type: string
+        source:
+          type: string
+          enum:
+            - initial
+            - notify
+            - reconnect
+        re_read_url:
+          type: string
+          example: "/api/v1/purchases/00000000-0000-0000-0000-000000000000/progress"
+        emitted_at:
+          type: string
+          format: date-time
+
+    CreatePayerLinkRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        expires_in_seconds:
+          type: integer
+          minimum: 360
+          maximum: 604800
+
+    PayerLink:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - merchant_id
+        - contribution_id
+        - expires_at
+        - revoked_at
+        - last_opened_at
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        merchant_id:
+          type: string
+          format: uuid
+        contribution_id:
+          type: string
+          format: uuid
+        expires_at:
+          type: string
+          format: date-time
+        revoked_at:
+          type: ["string", "null"]
+          format: date-time
+        last_opened_at:
+          type: ["string", "null"]
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+
+    IssuedPayerLink:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - merchant_id
+        - contribution_id
+        - expires_at
+        - revoked_at
+        - last_opened_at
+        - created_at
+        - token
+        - pay_url
+      properties:
+        id:
+          type: string
+          format: uuid
+        merchant_id:
+          type: string
+          format: uuid
+        contribution_id:
+          type: string
+          format: uuid
+        expires_at:
+          type: string
+          format: date-time
+        revoked_at:
+          type: ["string", "null"]
+          format: date-time
+        last_opened_at:
+          type: ["string", "null"]
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        token:
+          type: string
+        pay_url:
+          type: string
+          format: uri
+
+    PublicReceipt:
+      type: object
+      additionalProperties: false
+      required:
+        - receipt_number
+        - merchant_name
+        - purchase_id
+        - purchase_concept
+        - contribution_id
+        - sequence_no
+        - amount_centavos
+        - paid_at
+        - confirmed_at
+        - issued_at
+      properties:
+        receipt_number:
+          type: string
+        merchant_name:
+          type: string
+        purchase_id:
+          type: string
+          format: uuid
+        purchase_concept:
+          type: string
+        contribution_id:
+          type: string
+          format: uuid
+        sequence_no:
+          type: integer
+          minimum: 1
+        amount_centavos:
+          type: integer
+          minimum: 1
+        paid_at:
+          type: string
+          format: date-time
+        confirmed_at:
+          type: string
+          format: date-time
+        issued_at:
+          type: string
+          format: date-time
+
+    PublicPayerLinkView:
+      type: object
+      additionalProperties: false
+      required:
+        - payer_link_id
+        - merchant_name
+        - purchase_id
+        - purchase_kind
+        - purchase_status
+        - purchase_concept
+        - purchase_expires_at
+        - contribution_id
+        - contribution_sequence_no
+        - contribution_amount_centavos
+        - contribution_concept
+        - contribution_status
+        - contribution_paid_at
+        - has_codi_push_consent
+        - link_expires_at
+        - last_opened_at
+      properties:
+        payer_link_id:
+          type: string
+          format: uuid
+        merchant_name:
+          type: string
+        purchase_id:
+          type: string
+          format: uuid
+        purchase_kind:
+          $ref: "#/components/schemas/PurchaseKind"
+        purchase_status:
+          $ref: "#/components/schemas/PurchaseStatus"
+        purchase_concept:
+          type: string
+        purchase_expires_at:
+          type: string
+          format: date-time
+        contribution_id:
+          type: string
+          format: uuid
+        contribution_sequence_no:
+          type: integer
+          minimum: 1
+        contribution_amount_centavos:
+          type: integer
+          minimum: 1
+        contribution_concept:
+          type: string
+        contribution_status:
+          $ref: "#/components/schemas/ContributionStatus"
+        contribution_paid_at:
+          type: ["string", "null"]
+          format: date-time
+        has_codi_push_consent:
+          type: boolean
+        link_expires_at:
+          type: string
+          format: date-time
+        last_opened_at:
+          type: ["string", "null"]
+          format: date-time
+
+    PublicConsentRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - purpose
+        - policy_version
+      properties:
+        purpose:
+          $ref: "#/components/schemas/ConsentPurpose"
+        policy_version:
+          type: string
+          minLength: 1
+          maxLength: 64
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        phone_e164:
+          type: ["string", "null"]
+          pattern: "^\\+[1-9][0-9]{7,14}$"
+
+    PaymentChannel:
+      type: string
+      enum: ["qr", "push", "link"]
+
+    CreatePaymentChannel:
+      type: string
+      enum: ["qr", "push"]
+
+    PaymentRequestStatus:
+      type: string
+      enum:
+        - pending
+        - requested
+        - creation_unknown
+        - paid
+        - expired
+        - review
+        - cancelled
+
+    CreatePaymentRequestInput:
+      type: object
+      additionalProperties: false
+      properties:
+        channel:
+          $ref: "#/components/schemas/CreatePaymentChannel"
+          default: qr
+        expiration_seconds:
+          type: integer
+          description: "Debe ser 0 (sin expiración) o >= 360 segundos (600 s estándar). Valores como 300 se rechazan."
+          default: 600
+          example: 600
+
+    PaymentRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - merchant_id
+        - contribution_id
+        - bank_account_id
+        - channel
+        - amount_centavos
+        - num_ref
+        - expiration_seconds
+        - status
+        - qr_string
+        - payment_url
+        - expires_at
+        - requested_at
+        - unknown_reason
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        merchant_id:
+          type: string
+          format: uuid
+        contribution_id:
+          type: string
+          format: uuid
+        bank_account_id:
+          type: string
+          format: uuid
+        channel:
+          $ref: "#/components/schemas/PaymentChannel"
+        amount_centavos:
+          type: integer
+          minimum: 1
+        num_ref:
+          type: string
+          pattern: "^[0-9]{1,7}$"
+        expiration_seconds:
+          type: integer
+          minimum: 0
+        status:
+          $ref: "#/components/schemas/PaymentRequestStatus"
+        qr_string:
+          type: ["string", "null"]
+        payment_url:
+          type: ["string", "null"]
+        expires_at:
+          type: string
+          format: date-time
+        requested_at:
+          type: ["string", "null"]
+          format: date-time
+        unknown_reason:
+          type: ["string", "null"]
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    PublicPaymentRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - contribution_id
+        - channel
+        - amount_centavos
+        - num_ref
+        - expiration_seconds
+        - status
+        - qr_string
+        - payment_url
+        - expires_at
+        - requested_at
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        contribution_id:
+          type: string
+          format: uuid
+        channel:
+          $ref: "#/components/schemas/PaymentChannel"
+        amount_centavos:
+          type: integer
+          minimum: 1
+        num_ref:
+          type: string
+          pattern: "^[0-9]{1,7}$"
+        expiration_seconds:
+          type: integer
+          minimum: 0
+        status:
+          $ref: "#/components/schemas/PaymentRequestStatus"
+        qr_string:
+          type: ["string", "null"]
+        payment_url:
+          type: ["string", "null"]
+        expires_at:
+          type: string
+          format: date-time
+        requested_at:
+          type: ["string", "null"]
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    ReminderResult:
+      type: object
+      additionalProperties: false
+      required:
+        - contribution_id
+        - reminder_count
+        - remaining_reminders
+        - last_reminded_at
+        - outbox_id
+      properties:
+        contribution_id:
+          type: string
+          format: uuid
+        reminder_count:
+          type: integer
+          minimum: 1
+          maximum: 3
+        remaining_reminders:
+          type: integer
+          minimum: 0
+          maximum: 2
+        last_reminded_at:
+          type: string
+          format: date-time
+        outbox_id:
+          type: string
+          format: uuid
+
+    WebhookAckStatus:
+      type: string
+      enum: ["processed", "duplicate", "unmatched", "received"]
+
+    PaymentTxClassification:
+      type: string
+      enum: ["applied", "excess", "orphan", "discrepancy"]
+
+    WebhookAckResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - webhook_id
+        - status
+        - classification
+        - purchase_status
+      properties:
+        webhook_id:
+          type: string
+        status:
+          $ref: "#/components/schemas/WebhookAckStatus"
+        classification:
+          oneOf:
+            - $ref: "#/components/schemas/PaymentTxClassification"
+            - type: "null"
+        purchase_status:
+          oneOf:
+            - $ref: "#/components/schemas/PurchaseStatus"
+            - type: "null"
+
+    ReconcileOutcome:
+      type: string
+      enum: ["requested", "paid", "cancelled", "still_unknown", "already_final"]
+
+    ReconcilePaymentRequestResult:
+      type: object
+      additionalProperties: false
+      required:
+        - outcome
+        - payment_request
+        - classification
+      properties:
+        outcome:
+          $ref: "#/components/schemas/ReconcileOutcome"
+        payment_request:
+          $ref: "#/components/schemas/PaymentRequest"
+        classification:
+          oneOf:
+            - $ref: "#/components/schemas/PaymentTxClassification"
+            - type: "null"
+
+    Delivery:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - merchant_id
+        - purchase_id
+        - delivered_by_member_id
+        - notes
+        - delivered_at
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        merchant_id:
+          type: string
+          format: uuid
+        purchase_id:
+          type: string
+          format: uuid
+        delivered_by_member_id:
+          type: string
+          format: uuid
+        notes:
+          type: ["string", "null"]
+        delivered_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+
+    RegisterDeliveryRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        notes:
+          type: ["string", "null"]
+          maxLength: 500
+
+    RegisterDeliveryResult:
+      type: object
+      additionalProperties: false
+      required:
+        - delivery
+        - purchase_status
+        - created
+      properties:
+        delivery:
+          $ref: "#/components/schemas/Delivery"
+        purchase_status:
+          $ref: "#/components/schemas/PurchaseStatus"
+        created:
+          type: boolean
+
+    SolidaryUnitStatus:
+      type: string
+      enum: ["available", "redeemed", "void"]
+
+    SolidaryUnit:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - merchant_id
+        - purchase_id
+        - code
+        - status
+        - redeemed_by_member_id
+        - redeemed_at
+        - voided_at
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        merchant_id:
+          type: string
+          format: uuid
+        purchase_id:
+          type: string
+          format: uuid
+        code:
+          type: string
+        status:
+          $ref: "#/components/schemas/SolidaryUnitStatus"
+        redeemed_by_member_id:
+          type: ["string", "null"]
+          format: uuid
+        redeemed_at:
+          type: ["string", "null"]
+          format: date-time
+        voided_at:
+          type: ["string", "null"]
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    RedeemSolidaryUnitRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 64
+
+    VoidSolidaryUnitRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 240
+
+    GenerateSubscriptionInstallmentRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        period_key:
+          type: string
+          pattern: "^[0-9]{4}-(0[1-9]|1[0-2])$"
+          example: "2026-12"
+
+    GenerateSubscriptionInstallmentResult:
+      type: object
+      additionalProperties: false
+      required:
+        - purchase
+        - period_key
+        - created
+      properties:
+        purchase:
+          $ref: "#/components/schemas/PurchaseDetail"
+        period_key:
+          type: string
+          pattern: "^[0-9]{4}-(0[1-9]|1[0-2])$"
+        created:
+          type: boolean
+
+    GenerateBatchInstallmentsRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        target_date:
+          type: string
+          format: date
+          example: "2027-01-15"
+
+    GenerateBatchInstallmentsResult:
+      type: object
+      additionalProperties: false
+      required:
+        - created_count
+        - period_key
+      properties:
+        created_count:
+          type: integer
+          minimum: 0
+        period_key:
+          type: string
+          pattern: "^[0-9]{4}-(0[1-9]|1[0-2])$"
+
+    ReviewReason:
+      type: string
+      enum:
+        - excess_payment
+        - discrepancy
+        - orphan_payment
+        - late_payment_closed
+        - cancelled_with_paid
+        - expired_with_paid
+        - creation_unknown_resolved
+
+    ReviewStatus:
+      type: string
+      enum: ["open", "resolved"]
+
+    ReviewResolution:
+      type: string
+      enum: ["accepted_manual", "refund_offline", "ignored", "reconciled"]
+
+    ReviewCase:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - merchant_id
+        - purchase_id
+        - contribution_id
+        - payment_request_id
+        - payment_tx_id
+        - reason
+        - status
+        - detail
+        - resolution
+        - resolution_note
+        - resolved_by_member_id
+        - resolved_at
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        merchant_id:
+          type: string
+          format: uuid
+        purchase_id:
+          type: ["string", "null"]
+          format: uuid
+        contribution_id:
+          type: ["string", "null"]
+          format: uuid
+        payment_request_id:
+          type: ["string", "null"]
+          format: uuid
+        payment_tx_id:
+          type: ["string", "null"]
+          format: uuid
+        reason:
+          $ref: "#/components/schemas/ReviewReason"
+        status:
+          $ref: "#/components/schemas/ReviewStatus"
+        detail:
+          type: string
+        resolution:
+          oneOf:
+            - $ref: "#/components/schemas/ReviewResolution"
+            - type: "null"
+        resolution_note:
+          type: ["string", "null"]
+        resolved_by_member_id:
+          type: ["string", "null"]
+          format: uuid
+        resolved_at:
+          type: ["string", "null"]
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    ResolveReviewRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - resolution
+        - note
+      properties:
+        resolution:
+          $ref: "#/components/schemas/ReviewResolution"
+        note:
+          type: string
+          minLength: 1
+          maxLength: 500
+
+    AuditChainVerification:
+      type: object
+      additionalProperties: false
+      required:
+        - valid
+        - total_events
+        - broken_seq
+      properties:
+        valid:
+          type: boolean
+        total_events:
+          type: integer
+          minimum: 0
+        broken_seq:
+          type: ["integer", "null"]
+
+    OperationalHealth:
+      type: object
+      additionalProperties: false
+      required:
+        - merchant_id
+        - open_review_cases
+        - unknown_payment_requests
+        - outbox
+        - webhooks
+        - audit_chain
+      properties:
+        merchant_id:
+          type: string
+          format: uuid
+        open_review_cases:
+          type: integer
+          minimum: 0
+        unknown_payment_requests:
+          type: integer
+          minimum: 0
+        outbox:
+          type: object
+          additionalProperties: false
+          required:
+            - pending
+            - processing
+            - dead
+          properties:
+            pending:
+              type: integer
+              minimum: 0
+            processing:
+              type: integer
+              minimum: 0
+            dead:
+              type: integer
+              minimum: 0
+        webhooks:
+          type: object
+          additionalProperties: false
+          required:
+            - received
+            - unmatched
+            - invalid
+            - failed
+            - pending_purge
+          properties:
+            received:
+              type: integer
+              minimum: 0
+            unmatched:
+              type: integer
+              minimum: 0
+            invalid:
+              type: integer
+              minimum: 0
+            failed:
+              type: integer
+              minimum: 0
+            pending_purge:
+              type: integer
+              minimum: 0
+        audit_chain:
+          $ref: "#/components/schemas/AuditChainVerification"
+
+    AuditEvent:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - merchant_id
+        - seq
+        - actor_type
+        - actor_id
+        - action
+        - entity_type
+        - entity_id
+        - detail
+        - prev_hash
+        - event_hash
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        merchant_id:
+          type: string
+          format: uuid
+        seq:
+          type: integer
+          minimum: 1
+        actor_type:
+          type: string
+        actor_id:
+          type: ["string", "null"]
+          format: uuid
+        action:
+          type: string
+        entity_type:
+          type: string
+        entity_id:
+          type: string
+          format: uuid
+        detail:
+          type: object
+          additionalProperties: true
+        prev_hash:
+          type: string
+        event_hash:
+          type: string
+        created_at:
+          type: string
+          format: date-time
