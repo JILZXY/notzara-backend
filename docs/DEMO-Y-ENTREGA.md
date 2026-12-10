@@ -97,4 +97,4 @@ Pasos obligatorios **solo cuando se autorice la prueba real final**:
 
 | Fecha (UTC) | Hito / Escenario | `purchase_id` / `payment_request_id` | `transactionId` Pey | Monto (centavos) | Acumulado (centavos) | Resultado |
 |---|---|---|---:|---:|---:|---|
-| _Pendiente (sin pago real)_ | _Hito único $0.01 MXN_ | — | — | 0 | 0 | No ejecutado aún |
+| 2026-12-10 05:04 | Hito único $0.01 MXN (QR CoDi, `Aportación demo escalada`) | `payment_request_id` 1a7f35f8-c330-4b39-8ede-ba3aff2861f1 | 01M9F5DM660J67CHWQ0756XQY3 | 1 | 1 | Pagado; webhook `codi.qr.payment_received` procesado (HTTP 200), referencia 2244626 |
