@@ -91,7 +91,7 @@ Pasos obligatorios **solo cuando se autorice la prueba real final**:
    - `PEY_CLIENT=real`
    - `PEY_API_KEY=<credencial del servidor>`
    - `PEY_WEBHOOK_SECRET=<secreto whsec_ del servidor>`
-   - `PEY_BANK_ACCOUNT_ID=<ID de la cuenta de prueba>`
+   - `PEY_BANK_ACCOUNT_ID` es opcional; déjalo vacío para usar la cuenta CoDi vinculada a la API key (solo se envía a Pey si lo defines)
 2. Ejecutar `docker compose up -d --build --wait` y `docker compose exec -e ALLOW_DEMO_SEED=true app npm run seed`.
 3. Definir explícitamente el presupuesto máximo antes de cobrar (ej. 1 pago de `$0.01` = `1` centavo, o guion escalado `$0.03` = `3 × $0.01`) y registrar cada intento en la tabla siguiente:
 

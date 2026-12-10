@@ -30,6 +30,15 @@ const peyRealEnvSchema = z.object({
       (value) => !value.startsWith("replace-with-"),
       "PEY_API_KEY must be configured with a real key when PEY_CLIENT=real",
     ),
+  PEY_BANK_ACCOUNT_ID: z
+    .string()
+    .trim()
+    .optional()
+    .transform((value) => (!value || value.startsWith("replace-with-") ? undefined : value))
+    .refine(
+      (value) => value === undefined || !/^\d{18}$/.test(value),
+      "PEY_BANK_ACCOUNT_ID must be the Pey bank account ULID, not a CLABE",
+    ),
 });
 
 const authEnvSchema = z.object({

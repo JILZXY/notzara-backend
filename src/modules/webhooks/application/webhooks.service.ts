@@ -1,8 +1,9 @@
 import { getWebhookEnv } from "@/lib/env";
-import { BadRequestError, UnauthorizedError } from "@/lib/http/problem";
+import { BadRequestError, ServiceUnavailableError, UnauthorizedError } from "@/lib/http/problem";
 import {
   PeyApiError,
   PeyTimeoutError,
+  classifyPeyVerificationError,
   getPeyClient,
   parsePeyWebhookPayload,
 } from "@/lib/pey";
@@ -83,28 +84,29 @@ export async function handleIncomingPeyWebhook(
       },
     });
   } catch (error) {
-    const isTransient =
-      error instanceof PeyTimeoutError ||
-      (error instanceof PeyApiError && (error.statusCode >= 500 || error.statusCode === 429));
+    const failure = classifyPeyVerificationError(error);
+    const deferred = await callRecordDeferredWebhook({
+      webhookId,
+      eventType: parsed.eventType,
+      peyResourceId: parsed.peyResourceId,
+      peyTransactionId: parsed.peyTransactionId,
+      status: "received",
+      rawPayload: parsed.rawPayload,
+      nextRetrySeconds: 2,
+    });
 
-    if (isTransient) {
-      const deferred = await callRecordDeferredWebhook({
-        webhookId,
-        eventType: parsed.eventType,
-        peyResourceId: parsed.peyResourceId,
-        peyTransactionId: parsed.peyTransactionId,
-        status: "received",
-        rawPayload: parsed.rawPayload,
-        nextRetrySeconds: 2,
-      });
+    const peyRequestId =
+      error instanceof PeyTimeoutError || error instanceof PeyApiError ? error.requestId : null;
+    console.warn("pey.webhook.verify_deferred", {
+      webhookId,
+      peyTransactionId: parsed.peyTransactionId,
+      failure,
+      statusCode: error instanceof PeyApiError ? error.statusCode : null,
+      providerCode: error instanceof PeyApiError ? error.providerCode : null,
+      peyRequestId,
+    });
 
-      const requestId = error instanceof PeyTimeoutError || error instanceof PeyApiError ? error.requestId : null;
-      console.warn("pey.webhook.verify_deferred", {
-        webhookId,
-        peyTransactionId: parsed.peyTransactionId,
-        peyRequestId: requestId,
-      });
-
+    if (failure === "transient") {
       return {
         httpStatus: 202,
         body: {
@@ -116,41 +118,27 @@ export async function handleIncomingPeyWebhook(
       };
     }
 
-    // 404 or non-transient upstream response -> record processed without applying
-    await callRecordDeferredWebhook({
-      webhookId,
-      eventType: parsed.eventType,
-      peyResourceId: parsed.peyResourceId,
-      peyTransactionId: parsed.peyTransactionId,
-      status: "processed",
-      rawPayload: parsed.rawPayload,
-    });
-
-    return {
-      httpStatus: 200,
-      body: {
-        webhook_id: webhookId,
-        status: "processed",
-        classification: null,
-        purchase_status: null,
-      },
-    };
+    throw new ServiceUnavailableError(
+      "Pey could not confirm the transaction; the webhook was stored for reprocessing",
+      failure === "not_found" ? "PEY_TRANSACTION_NOT_FOUND" : "PEY_VERIFICATION_REJECTED",
+    );
   }
 
   if (verifiedTx.status !== "paid") {
-    await callRecordDeferredWebhook({
+    const pending = await callRecordDeferredWebhook({
       webhookId,
       eventType: parsed.eventType,
-      peyResourceId: verifiedTx.peyResourceId ?? parsed.peyResourceId,
+      peyResourceId: parsed.peyResourceId ?? verifiedTx.peyResourceId,
       peyTransactionId: verifiedTx.peyTransactionId,
-      status: "processed",
+      status: "received",
       rawPayload: parsed.rawPayload,
+      nextRetrySeconds: 2,
     });
     return {
-      httpStatus: 200,
+      httpStatus: 202,
       body: {
         webhook_id: webhookId,
-        status: "processed",
+        status: pending.webhook_status,
         classification: null,
         purchase_status: null,
       },
@@ -161,7 +149,7 @@ export async function handleIncomingPeyWebhook(
   const applied = await callApplyPaymentEvent({
     webhookId,
     eventType: parsed.eventType,
-    peyResourceId: verifiedTx.peyResourceId ?? parsed.peyResourceId,
+    peyResourceId: parsed.peyResourceId ?? verifiedTx.peyResourceId,
     peyTransactionId: verifiedTx.peyTransactionId,
     amountCentavos: verifiedTx.amountCentavos ?? parsed.amountCentavos,
     numRef: verifiedTx.numRef ?? parsed.numRef,

@@ -7,7 +7,7 @@ import {
   ValidationError,
   extractDbErrorCode,
 } from "@/lib/http/problem";
-import { PeyApiError, PeyTimeoutError, getPeyClient } from "@/lib/pey";
+import { PeyApiError, PeyTimeoutError, getPeyClient, normalizeMxPhoneNumber } from "@/lib/pey";
 import { findContributionById } from "@/modules/contributions/infrastructure/contributions.repository";
 import { hashPayerLinkToken } from "@/modules/payer-links/domain/token";
 import type {
@@ -63,6 +63,12 @@ async function callPeyOutsideTransaction(prepared: PreparedPaymentRequestRow): P
       throw new ValidationError(
         "Payer phone_e164 is required for push payment request",
         "PHONE_REQUIRED",
+      );
+    }
+    if (!normalizeMxPhoneNumber(prepared.payer_phone_e164)) {
+      throw new ValidationError(
+        "Payer phone must be a Mexican number of 10 digits",
+        "PHONE_INVALID",
       );
     }
     const pushed = await peyClient.createPush({

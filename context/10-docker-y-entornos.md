@@ -21,7 +21,7 @@ en imagen de demo. `.dockerignore` excluye `.env`, `node_modules`, `.git`.
 
 `DATABASE_URL` (app, rol notzara_app), `DATABASE_URL_SYSTEM`
 (notzara_system), `DATABASE_URL_OWNER` (solo migrate), `PEY_API_KEY`,
-`PEY_WEBHOOK_SECRET`, `PEY_BANK_ACCOUNT_ID`, `PEY_CLIENT=fake|real`,
+`PEY_WEBHOOK_SECRET`, `PEY_BANK_ACCOUNT_ID` (opcional), `PEY_CLIENT=fake|real`,
 `PUBLIC_BASE_URL`, `AUTH_*` según proveedor elegido, `NODE_ENV`, `PORT`.
 `.env.example` con nombres y valores ficticios; `.env` en `.gitignore`.
 Cambiar `PEY_CLIENT=fake` permite desarrollar sin gastar $0.01.

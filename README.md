@@ -128,4 +128,4 @@ openapi.yaml Contrato OpenAPI 3.1.0 completo
 
 ## Nota sobre Pey real (\$0.01 MXN)
 
-La cuenta de prueba de Pey opera sobre producción y **no regresa dinero**. Por defecto el proyecto corre con `PEY_CLIENT=fake`. Para realizar una prueba real puntual cuando corresponda, configura únicamente en tu `.env` local (no versionado) `PEY_CLIENT=real`, `PEY_API_KEY`, `PEY_WEBHOOK_SECRET` y `PEY_BANK_ACCOUNT_ID`, y registra el presupuesto y `transactionId` conforme a [docs/DEMO-Y-ENTREGA.md](./docs/DEMO-Y-ENTREGA.md).
+La cuenta de prueba de Pey opera sobre producción y **no regresa dinero**. Por defecto el proyecto corre con `PEY_CLIENT=fake`. Para realizar una prueba real puntual cuando corresponda, configura únicamente en tu `.env` local (no versionado) `PEY_CLIENT=real`, `PEY_API_KEY`, y `PEY_WEBHOOK_SECRET` (`PEY_BANK_ACCOUNT_ID` es opcional: si se omite, Pey usa la cuenta CoDi vinculada a la API key), y registra el presupuesto y `transactionId` conforme a [docs/DEMO-Y-ENTREGA.md](./docs/DEMO-Y-ENTREGA.md).

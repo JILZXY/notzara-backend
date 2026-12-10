@@ -82,6 +82,7 @@ export class FakePeyClient implements PeyClient {
 
     return {
       peyResourceId,
+      codiId: null,
       paymentUrl: null,
       expiresAt,
       requestId,
@@ -130,6 +131,7 @@ export class FakePeyClient implements PeyClient {
     return {
       peyTransactionId,
       peyResourceId: hint?.peyResourceId ?? null,
+      payableType: null,
       bankAccountId,
       amountCentavos,
       numRef,

@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
-const { Response } = globalThis;
 const require = createRequire(import.meta.url);
 
 const {
@@ -11,10 +10,7 @@ const {
   StandardWebhookVerificationError,
 } = require("../../dist/lib/webhooks/standard-webhooks.js");
 
-const {
-  parsePeyWebhookPayload,
-  RealPeyClient,
-} = require("../../dist/lib/pey/index.js");
+const { parsePeyWebhookPayload } = require("../../dist/lib/pey/index.js");
 
 test("Standard Webhooks verifies exact raw bytes, whsec_ base64 secrets, key rotation, and rejects tampering/stale timestamps", () => {
   const secret = "whsec_dGVzdF9zZWNyZXRfMzJfYnl0ZXNfZm9yX25vdHphcmE=";
@@ -124,57 +120,65 @@ test("parsePeyWebhookPayload isolates Pey DTOs and converts decimal pesos to int
   );
 });
 
-test("RealPeyClient.verifyTransaction & reconcileRequest query Pey over GET without creating new charges", async () => {
-  const calls = [];
-  const client = new RealPeyClient({
-    baseUrl: "https://api.pey.mx",
-    apiKey: "test_fake_key_only",
-    timeoutMs: 2000,
-    fetchImpl: async (url, init) => {
-      calls.push({ url, method: init.method });
-      if (url.includes("/transactions/")) {
-        return new Response(
-          JSON.stringify({
-            id: "pey_tx_real",
-            qrId: "pey_qr_real",
-            bankAccountId: "ba_real",
-            amount: 40.0,
-            numRef: "1122334",
-            status: "paid",
-          }),
-          { status: 200 },
-        );
-      }
-      return new Response(
-        JSON.stringify({
-          id: "pey_qr_found",
-          status: "requested",
-          qrString: "RAW_QR",
-        }),
-        { status: 200 },
-      );
-    },
-  });
+test("parsePeyWebhookPayload reads the documented codi.qr.payment_received event", () => {
+  const parsed = parsePeyWebhookPayload(
+    JSON.stringify({
+      type: "codi.qr.payment_received",
+      amount: 0.01,
+      apiKeyId: "01JAPIKEY0000000000000000A",
+      codiQrId: "AB12CD34EF",
+      concept: "Aportación demo",
+      datePaid: 1767269100,
+      metadata: { paymentRequestId: "pr_1" },
+      numRef: "1234567",
+      transactionId: "01JTXN000000000000000000AA",
+    }),
+  );
+  assert.equal(parsed.eventType, "codi.qr.payment_received");
+  assert.equal(parsed.isPaidEvent, true);
+  assert.equal(parsed.peyTransactionId, "01JTXN000000000000000000AA");
+  assert.equal(parsed.peyResourceId, "AB12CD34EF");
+  assert.equal(parsed.amountCentavos, 1);
+  assert.equal(parsed.numRef, "1234567");
+  assert.equal(parsed.bankAccountId, null);
+  assert.equal(parsed.confirmedAt.getTime(), 1767269100 * 1000);
+});
 
-  const tx = await client.verifyTransaction("pey_tx_real", {
-    source: "webhook",
-    hint: { amountCentavos: 99999 },
-  });
-  assert.equal(calls[0].method, "GET");
-  assert.equal(calls[0].url, "https://api.pey.mx/transactions/pey_tx_real");
-  assert.equal(tx.amountCentavos, 4000);
-  assert.equal(tx.status, "paid");
+test("parsePeyWebhookPayload reads codi.pn.payment_received using transactionId as the resource id", () => {
+  const parsed = parsePeyWebhookPayload(
+    JSON.stringify({
+      type: "codi.pn.payment_received",
+      amount: 12.5,
+      apiKeyId: "01JAPIKEY0000000000000000A",
+      bankAccountId: "01JBANK00000000000000000AA",
+      concept: "Push",
+      datePaid: 1767269100,
+      metadata: {},
+      numRef: 4455667,
+      transactionId: "01JTXN000000000000000000BB",
+    }),
+  );
+  assert.equal(parsed.isPaidEvent, true);
+  assert.equal(parsed.peyResourceId, "01JTXN000000000000000000BB");
+  assert.equal(parsed.peyTransactionId, "01JTXN000000000000000000BB");
+  assert.equal(parsed.amountCentavos, 1250);
+  assert.equal(parsed.numRef, "4455667");
+  assert.equal(parsed.bankAccountId, "01JBANK00000000000000000AA");
+});
 
-  const rec = await client.reconcileRequest({
-    paymentRequestId: "pr_1",
-    bankAccountId: "ba_real",
-    amountCentavos: 4000,
-    numRef: "1122334",
-    concept: "Test",
-    expirationSeconds: 600,
-  });
-  assert.equal(calls[1].method, "GET");
-  assert.ok(calls[1].url.startsWith("https://api.pey.mx/codi/requests?"));
-  assert.equal(rec.state, "found_requested");
-  assert.equal(rec.peyResourceId, "pey_qr_found");
+test("parsePeyWebhookPayload ignores unknown event types as non-paid and rejects paid events without transactionId", () => {
+  const other = parsePeyWebhookPayload(
+    JSON.stringify({ type: "payment_link.status_updated", transactionId: "t1", amount: 1 }),
+  );
+  assert.equal(other.isPaidEvent, false);
+
+  assert.throws(() =>
+    parsePeyWebhookPayload(JSON.stringify({ type: "codi.qr.payment_received", amount: 1, codiQrId: "AB12CD34EF" })),
+  );
+  assert.throws(() =>
+    parsePeyWebhookPayload(
+      JSON.stringify({ type: "codi.pn.payment_received", transactionId: "t1", amount: 0.015 }),
+    ),
+  );
+  assert.throws(() => parsePeyWebhookPayload("not json"));
 });

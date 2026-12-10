@@ -1,8 +1,7 @@
 import type { Pool } from "pg";
 import { processOutboxBatch, type OutboxBatchStats } from "./outbox";
 import {
-  PeyApiError,
-  PeyTimeoutError,
+  classifyPeyVerificationError,
   parsePeyWebhookPayload,
   type PeyClient,
 } from "../lib/pey";
@@ -189,14 +188,8 @@ export async function runReconciliationCycle(
         },
       });
     } catch (error) {
-      const isTransient =
-        error instanceof PeyTimeoutError ||
-        (error instanceof PeyApiError && (error.statusCode >= 500 || error.statusCode === 429));
-      if (isTransient) {
-        await pool.query("SELECT app.bump_webhook_retry($1::uuid, $2, $3)", [row.id, 2, 12]);
-      } else {
-        await pool.query("SELECT app.bump_webhook_retry($1::uuid, $2, $3)", [row.id, 60, 1]);
-      }
+      const delaySeconds = classifyPeyVerificationError(error) === "transient" ? 2 : 60;
+      await pool.query("SELECT app.bump_webhook_retry($1::uuid, $2, $3)", [row.id, delaySeconds, 12]);
       continue;
     }
 
@@ -210,7 +203,7 @@ export async function runReconciliationCycle(
       [
         row.webhook_id,
         row.event_type,
-        verifiedTx.peyResourceId ?? parsed.peyResourceId,
+        parsed.peyResourceId ?? verifiedTx.peyResourceId,
         verifiedTx.peyTransactionId,
         String(verifiedTx.amountCentavos ?? parsed.amountCentavos),
         verifiedTx.numRef ?? parsed.numRef,

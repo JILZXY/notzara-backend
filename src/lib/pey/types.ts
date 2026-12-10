@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { normalizeMxPhoneNumber } from "./phone";
 
 export const peyExpirationSecondsSchema = z
   .number()
@@ -17,7 +18,9 @@ export const createPeyQrInputSchema = z.object({
 });
 
 export const createPeyPushInputSchema = createPeyQrInputSchema.extend({
-  phoneE164: z.string().regex(/^\+[1-9][0-9]{7,14}$/),
+  phoneE164: z.string().refine((value) => normalizeMxPhoneNumber(value) !== null, {
+    message: "phone must be a Mexican number of 10 digits (optionally prefixed with +52)",
+  }),
 });
 
 export type CreatePeyQrInput = z.input<typeof createPeyQrInputSchema>;
@@ -33,6 +36,7 @@ export interface PeyQrResult {
 
 export interface PeyPushResult {
   peyResourceId: string;
+  codiId: string | null;
   paymentUrl: string | null;
   expiresAt: Date | null;
   requestId: string | null;
@@ -41,6 +45,7 @@ export interface PeyPushResult {
 export interface PeyTransactionResult {
   peyTransactionId: string;
   peyResourceId: string | null;
+  payableType: string | null;
   bankAccountId: string | null;
   amountCentavos: number | null;
   numRef: string | null;
@@ -86,7 +91,7 @@ export type PeyReconcileResult =
       peyTransactionId: string;
       amountCentavos: number;
       numRef: string;
-      bankAccountId: string;
+      bankAccountId: string | null;
       confirmedAt: Date | null;
       requestId: string | null;
     }

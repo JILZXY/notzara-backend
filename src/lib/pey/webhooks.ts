@@ -13,6 +13,11 @@ export interface ParsedPeyWebhook {
   rawPayload: Record<string, unknown>;
 }
 
+export const PEY_QR_PAYMENT_EVENT = "codi.qr.payment_received";
+export const PEY_PUSH_PAYMENT_EVENT = "codi.pn.payment_received";
+
+const PAID_EVENT_TYPES = new Set([PEY_QR_PAYMENT_EVENT, PEY_PUSH_PAYMENT_EVENT, "payment.paid"]);
+
 const rawEnvelopeSchema = z.record(z.string(), z.unknown());
 
 function pickString(obj: Record<string, unknown>, keys: string[]): string | null {
@@ -20,6 +25,9 @@ function pickString(obj: Record<string, unknown>, keys: string[]): string | null
     const val = obj[key];
     if (typeof val === "string" && val.trim().length > 0) {
       return val.trim();
+    }
+    if (typeof val === "number" && Number.isSafeInteger(val) && val >= 0) {
+      return String(val);
     }
   }
   return null;
@@ -40,7 +48,10 @@ function parseDateValue(val: unknown): Date | null {
 
 /**
  * Parses and normalizes an incoming Pey webhook JSON payload behind the Pey adapter boundary.
- * Pey amount fields are strictly converted from decimal pesos to integer centavos here.
+ * Documented events: codi.qr.payment_received (codiQrId, transactionId, numRef, datePaid) and
+ * codi.pn.payment_received (transactionId, numRef, datePaid). Amounts are decimal pesos converted
+ * to integer centavos here. A push has no resource id of its own: its transactionId is the one
+ * returned when the push was created.
  */
 export function parsePeyWebhookPayload(rawBody: string): ParsedPeyWebhook {
   let decoded: unknown;
@@ -57,27 +68,20 @@ export function parsePeyWebhookPayload(rawBody: string): ParsedPeyWebhook {
       : envelope;
 
   const eventType =
-    pickString(envelope, ["eventType", "event_type", "type", "event"]) ??
-    pickString(nestedData, ["eventType", "event_type", "type", "event"]) ??
+    pickString(envelope, ["type", "eventType", "event_type", "event"]) ??
+    pickString(nestedData, ["type", "eventType", "event_type", "event"]) ??
     "unknown";
 
-  const statusText = (
-    pickString(nestedData, ["status"]) ??
-    pickString(envelope, ["status"]) ??
-    ""
-  ).toLowerCase();
-
-  const isPaidEvent =
-    /(paid|completed|settled|succeeded)/i.test(eventType) ||
-    (eventType === "unknown" && statusText === "paid");
+  const isPaidEvent = PAID_EVENT_TYPES.has(eventType);
 
   const peyTransactionId =
-    pickString(nestedData, ["transactionId", "peyTransactionId", "txId", "id"]) ??
+    pickString(nestedData, ["transactionId", "peyTransactionId", "txId"]) ??
     pickString(envelope, ["transactionId", "peyTransactionId", "txId"]);
 
   const peyResourceId =
-    pickString(nestedData, ["qrId", "pushId", "resourceId", "peyResourceId"]) ??
-    pickString(envelope, ["qrId", "pushId", "resourceId", "peyResourceId"]);
+    pickString(nestedData, ["codiQrId", "qrId", "pushId", "resourceId", "peyResourceId"]) ??
+    pickString(envelope, ["codiQrId", "qrId", "pushId", "resourceId", "peyResourceId"]) ??
+    (eventType === PEY_PUSH_PAYMENT_EVENT ? peyTransactionId : null);
 
   const numRef =
     pickString(nestedData, ["numRef", "reference", "ref"]) ??
@@ -95,9 +99,11 @@ export function parsePeyWebhookPayload(rawBody: string): ParsedPeyWebhook {
 
   const confirmedAt =
     parseDateValue(
-      nestedData.confirmedAt ??
+      nestedData.datePaid ??
+        nestedData.confirmedAt ??
         nestedData.paidAt ??
         nestedData.timestamp ??
+        envelope.datePaid ??
         envelope.confirmedAt ??
         envelope.paidAt ??
         envelope.timestamp,

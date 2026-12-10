@@ -2453,7 +2453,7 @@ webhooks:
               schema:
                 $ref: "#/components/schemas/WebhookAckResponse"
         "202":
-          description: Webhook firmado almacenado en estado received para reproceso asíncrono cuando la verificación con proveedor no estuvo disponible
+          description: Webhook firmado almacenado en estado received para reproceso asíncrono cuando la verificación con proveedor no estuvo disponible o la transacción aún no figura como pagada
           content:
             application/json:
               schema:
@@ -2463,6 +2463,8 @@ webhooks:
         "401":
           $ref: "#/components/responses/ProblemResponse"
         "422":
+          $ref: "#/components/responses/ProblemResponse"
+        "503":
           $ref: "#/components/responses/ProblemResponse"
 
 components:

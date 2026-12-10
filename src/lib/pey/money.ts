@@ -42,7 +42,7 @@ export function centavosToPeyAmountNumber(centavos: number | bigint): number {
 export function peyPesosToCentavos(amount: string | number): number {
   const normalized =
     typeof amount === "number"
-      ? Number.isFinite(amount)
+      ? Number.isFinite(amount) && Math.abs(amount * 100 - Math.round(amount * 100)) < 1e-6
         ? amount.toFixed(2)
         : ""
       : amount.trim();

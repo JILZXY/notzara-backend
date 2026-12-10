@@ -1,4 +1,5 @@
 import { centavosToPeyAmountNumber, peyPesosToCentavos } from "./money";
+import { normalizeMxPhoneNumber } from "./phone";
 import {
   PeyApiError,
   PeyTimeoutError,
@@ -19,8 +20,29 @@ interface RealPeyClientConfig {
   baseUrl: string;
   apiKey: string;
   timeoutMs: number;
+  bankAccountId?: string;
   fetchImpl?: typeof fetch;
 }
+
+interface PeyTransactionItem {
+  id: string;
+  status: string;
+  amountCentavos: number | null;
+  payableType: string | null;
+  payableId: string | null;
+  paidAt: Date | null;
+  metadata: Record<string, unknown> | null;
+}
+
+interface PeyTransactionPage {
+  items: PeyTransactionItem[];
+  nextToken: string | null;
+  requestId: string | null;
+}
+
+const PUSH_DEFAULT_EXPIRATION_SECONDS = 360;
+const RECONCILE_MAX_PAGES = 3;
+const TRANSACTION_PAGE_CACHE_MS = 15_000;
 
 function readHeaderRequestId(response: Response): string | null {
   return (
@@ -31,11 +53,22 @@ function readHeaderRequestId(response: Response): string | null {
   );
 }
 
-function parseOptionalDate(value: unknown): Date | null {
-  if (typeof value !== "string" || value.trim().length === 0) {
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function readString(value: unknown): string | null {
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+}
+
+function unixSecondsToDate(value: unknown): Date | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
     return null;
   }
-  const parsed = new Date(value);
+  const milliseconds = value > 1_000_000_000_000 ? value : value * 1000;
+  const parsed = new Date(milliseconds);
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
@@ -53,17 +86,66 @@ function isAbortOrTimeoutError(error: unknown): boolean {
   return false;
 }
 
+function readProviderError(body: Record<string, unknown>): { code: string | null; requestId: string | null } {
+  const nested = asRecord(body.error);
+  const code =
+    readString(nested?.type) ??
+    readString(body.code) ??
+    (typeof body.error === "string" ? readString(body.error) : null);
+  return { code, requestId: readString(nested?.requestId) };
+}
+
+function readTransactionItem(raw: unknown): PeyTransactionItem | null {
+  const record = asRecord(raw);
+  const id = readString(record?.id);
+  const status = readString(record?.status);
+  if (!record || !id || !status) {
+    return null;
+  }
+
+  let amountCentavos: number | null = null;
+  if (typeof record.amount === "number" || typeof record.amount === "string") {
+    try {
+      amountCentavos = peyPesosToCentavos(record.amount);
+    } catch {
+      amountCentavos = null;
+    }
+  }
+
+  return {
+    id,
+    status,
+    amountCentavos,
+    payableType: readString(record.payableType),
+    payableId: readString(record.payableId),
+    paidAt: unixSecondsToDate(record.datePaid),
+    metadata: asRecord(record.metadata),
+  };
+}
+
+function readPaymentRequestId(metadata: Record<string, unknown> | null): string | null {
+  const external = asRecord(metadata?.externalMetadata);
+  return readString(external?.paymentRequestId) ?? readString(metadata?.paymentRequestId);
+}
+
 export class RealPeyClient implements PeyClient {
   private readonly baseUrl: string;
   private readonly apiKey: string;
   private readonly timeoutMs: number;
+  private readonly bankAccountId: string | undefined;
   private readonly fetchImpl: typeof fetch;
+  private readonly transactionPageCache = new Map<string, { storedAt: number; page: PeyTransactionPage }>();
 
   constructor(config: RealPeyClientConfig) {
     this.baseUrl = config.baseUrl.replace(/\/+$/, "");
     this.apiKey = config.apiKey;
     this.timeoutMs = config.timeoutMs;
+    this.bankAccountId = config.bankAccountId?.trim() || undefined;
     this.fetchImpl = config.fetchImpl ?? fetch;
+  }
+
+  private bankAccountField(): { bankAccountId?: string } {
+    return this.bankAccountId ? { bankAccountId: this.bankAccountId } : {};
   }
 
   private async requestJson(
@@ -85,35 +167,29 @@ export class RealPeyClient implements PeyClient {
         signal: controller.signal,
       });
 
-      const requestId = readHeaderRequestId(response);
+      const headerRequestId = readHeaderRequestId(response);
       const rawText = await response.text();
 
       let parsedBody: Record<string, unknown> = {};
       if (rawText.trim().length > 0) {
         try {
-          const decoded = JSON.parse(rawText) as unknown;
-          if (decoded && typeof decoded === "object" && !Array.isArray(decoded)) {
-            parsedBody = decoded as Record<string, unknown>;
-          }
+          parsedBody = asRecord(JSON.parse(rawText) as unknown) ?? {};
         } catch {
           parsedBody = {};
         }
       }
+
+      const providerError = readProviderError(parsedBody);
+      const requestId = headerRequestId ?? providerError.requestId;
 
       if (response.status === 408 || response.status === 504) {
         throw new PeyTimeoutError(`Pey upstream timed out with HTTP ${response.status}`, requestId);
       }
 
       if (!response.ok) {
-        const providerCode =
-          typeof parsedBody.code === "string"
-            ? parsedBody.code
-            : typeof parsedBody.error === "string"
-              ? parsedBody.error
-              : null;
         throw new PeyApiError(`Pey API returned HTTP ${response.status}`, {
           statusCode: response.status,
-          providerCode,
+          providerCode: providerError.code,
           requestId,
         });
       }
@@ -144,28 +220,15 @@ export class RealPeyClient implements PeyClient {
         concept: parsed.concept,
         expiration: parsed.expirationSeconds,
         numRef: parsed.numRef,
-        bankAccountId: parsed.bankAccountId,
+        ...this.bankAccountField(),
         ...(parsed.metadata ? { metadata: parsed.metadata } : {}),
       },
     });
 
-    const data =
-      json.data && typeof json.data === "object" && !Array.isArray(json.data)
-        ? (json.data as Record<string, unknown>)
-        : json;
+    const peyResourceId = readString(json.id);
+    const qrString = typeof json.qrString === "string" ? json.qrString : "";
 
-    const peyResourceId =
-      typeof data.id === "string"
-        ? data.id
-        : typeof data.qrId === "string"
-          ? data.qrId
-          : typeof data.peyResourceId === "string"
-            ? data.peyResourceId
-            : "";
-
-    const qrString = typeof data.qrString === "string" ? data.qrString : "";
-
-    if (!peyResourceId || !qrString) {
+    if (!peyResourceId || qrString.length === 0) {
       throw new PeyApiError("Pey QR response missing required id or qrString", {
         statusCode: 502,
         providerCode: "INVALID_PEY_RESPONSE",
@@ -173,62 +236,54 @@ export class RealPeyClient implements PeyClient {
       });
     }
 
-    const paymentUrl = typeof data.paymentUrl === "string" ? data.paymentUrl : null;
-    const expiresAt = parseOptionalDate(data.expiresAt ?? data.expirationDate);
-
     return {
       peyResourceId,
       qrString,
-      paymentUrl,
-      expiresAt,
+      paymentUrl: null,
+      expiresAt: null,
       requestId,
     };
   }
 
   async createPush(input: CreatePeyPushInput): Promise<PeyPushResult> {
     const parsed = createPeyPushInputSchema.parse(input);
-    const { json, requestId } = await this.requestJson("/codi/push", {
+    const phoneNumber = normalizeMxPhoneNumber(parsed.phoneE164);
+    if (phoneNumber === null) {
+      throw new PeyApiError("Payer phone number is not a valid Mexican number", {
+        statusCode: 422,
+        providerCode: "INVALID_PHONE_NUMBER",
+      });
+    }
+
+    const startedAt = Date.now();
+    const noExpiration = parsed.expirationSeconds === 0;
+    const { json, requestId } = await this.requestJson("/codi/pn", {
       method: "POST",
       body: {
         amount: centavosToPeyAmountNumber(parsed.amountCentavos),
+        phoneNumber,
         concept: parsed.concept,
-        expiration: parsed.expirationSeconds,
+        ...(noExpiration ? {} : { expiration: parsed.expirationSeconds }),
         numRef: parsed.numRef,
-        bankAccountId: parsed.bankAccountId,
-        phoneNumber: parsed.phoneE164,
+        ...this.bankAccountField(),
         ...(parsed.metadata ? { metadata: parsed.metadata } : {}),
       },
     });
 
-    const data =
-      json.data && typeof json.data === "object" && !Array.isArray(json.data)
-        ? (json.data as Record<string, unknown>)
-        : json;
-
-    const peyResourceId =
-      typeof data.id === "string"
-        ? data.id
-        : typeof data.pushId === "string"
-          ? data.pushId
-          : typeof data.peyResourceId === "string"
-            ? data.peyResourceId
-            : "";
-
+    const peyResourceId = readString(json.transactionId);
     if (!peyResourceId) {
-      throw new PeyApiError("Pey push response missing required resource id", {
+      throw new PeyApiError("Pey push response missing required transactionId", {
         statusCode: 502,
         providerCode: "INVALID_PEY_RESPONSE",
         requestId,
       });
     }
 
-    const paymentUrl = typeof data.paymentUrl === "string" ? data.paymentUrl : null;
-    const expiresAt = parseOptionalDate(data.expiresAt ?? data.expirationDate);
-
     return {
       peyResourceId,
-      paymentUrl,
-      expiresAt,
+      codiId: readString(json.codiId),
+      paymentUrl: null,
+      expiresAt: noExpiration ? new Date(startedAt + PUSH_DEFAULT_EXPIRATION_SECONDS * 1000) : null,
       requestId,
     };
   }
@@ -242,41 +297,36 @@ export class RealPeyClient implements PeyClient {
       });
     }
 
-    const { json, requestId } = await this.requestJson(`/transactions/${encodeURIComponent(cleanId)}`, {
+    const { json, requestId } = await this.requestJson(`/transaction/${encodeURIComponent(cleanId)}`, {
       method: "GET",
     });
 
-    const data =
-      json.data && typeof json.data === "object" && !Array.isArray(json.data)
-        ? (json.data as Record<string, unknown>)
-        : json;
-
-    const rawStatus = typeof data.status === "string" ? data.status : "unknown";
-    let amountCentavos: number | null = null;
-    if (typeof data.amount === "number" || typeof data.amount === "string") {
-      try {
-        amountCentavos = peyPesosToCentavos(data.amount);
-      } catch {
-        amountCentavos = null;
-      }
+    const item = readTransactionItem(json);
+    if (!item) {
+      throw new PeyApiError("Pey transaction response missing required id or status", {
+        statusCode: 502,
+        providerCode: "INVALID_PEY_RESPONSE",
+        requestId,
+      });
+    }
+    if (item.id.toLowerCase() !== cleanId.toLowerCase()) {
+      throw new PeyApiError("Pey transaction response id does not match the requested transaction", {
+        statusCode: 502,
+        providerCode: "TRANSACTION_ID_MISMATCH",
+        requestId,
+      });
     }
 
-    const confirmedAt = parseOptionalDate(data.confirmedAt ?? data.paidAt);
-
     return {
-      peyTransactionId: typeof data.id === "string" ? data.id : cleanId,
-      peyResourceId:
-        typeof data.qrId === "string"
-          ? data.qrId
-          : typeof data.peyResourceId === "string"
-            ? data.peyResourceId
-            : null,
-      bankAccountId: typeof data.bankAccountId === "string" ? data.bankAccountId : null,
-      amountCentavos,
-      numRef: typeof data.numRef === "string" ? data.numRef : null,
-      status: rawStatus.toLowerCase(),
-      rawStatus,
-      confirmedAt,
+      peyTransactionId: item.id,
+      peyResourceId: item.payableId,
+      payableType: item.payableType,
+      bankAccountId: null,
+      amountCentavos: item.amountCentavos,
+      numRef: null,
+      status: item.status.toLowerCase(),
+      rawStatus: item.status,
+      confirmedAt: item.paidAt,
       requestId,
     };
   }
@@ -288,77 +338,85 @@ export class RealPeyClient implements PeyClient {
     return this.getTransaction(peyTransactionId);
   }
 
+  private async listApiKeyTransactions(nextToken: string | null): Promise<PeyTransactionPage> {
+    const cacheKey = nextToken ?? "";
+    const now = Date.now();
+    const cached = this.transactionPageCache.get(cacheKey);
+    if (cached && now - cached.storedAt < TRANSACTION_PAGE_CACHE_MS) {
+      return cached.page;
+    }
+
+    const query = nextToken ? `?nextToken=${encodeURIComponent(nextToken)}` : "";
+    const { json, requestId } = await this.requestJson(`/transaction/api-key${query}`, { method: "GET" });
+
+    const items: PeyTransactionItem[] = [];
+    for (const raw of Array.isArray(json.items) ? json.items : []) {
+      const item = readTransactionItem(raw);
+      if (item) {
+        items.push(item);
+      }
+    }
+
+    const page: PeyTransactionPage = { items, nextToken: readString(json.nextToken), requestId };
+    for (const [key, entry] of this.transactionPageCache) {
+      if (now - entry.storedAt >= TRANSACTION_PAGE_CACHE_MS) {
+        this.transactionPageCache.delete(key);
+      }
+    }
+    this.transactionPageCache.set(cacheKey, { storedAt: now, page });
+    return page;
+  }
+
   async reconcileRequest(input: ReconcilePeyRequestInput): Promise<PeyReconcileResult> {
-    const query = new URLSearchParams({
-      numRef: input.numRef,
-      bankAccountId: input.bankAccountId,
-    });
     try {
-      const { json, requestId } = await this.requestJson(`/codi/requests?${query.toString()}`, {
-        method: "GET",
-      });
+      let nextToken: string | null = null;
+      for (let pageIndex = 0; pageIndex < RECONCILE_MAX_PAGES; pageIndex += 1) {
+        const page: PeyTransactionPage = await this.listApiKeyTransactions(nextToken);
+        for (const item of page.items) {
+          if (readPaymentRequestId(item.metadata) !== input.paymentRequestId) {
+            continue;
+          }
 
-      const payload =
-        json.data && typeof json.data === "object" && !Array.isArray(json.data)
-          ? (json.data as Record<string, unknown>)
-          : Array.isArray(json.items) && json.items[0] && typeof json.items[0] === "object"
-            ? (json.items[0] as Record<string, unknown>)
-            : json;
+          if (item.status.toLowerCase() === "paid" && item.amountCentavos !== null) {
+            return {
+              state: "found_paid",
+              peyResourceId:
+                item.payableType === "API_CODI_QR" && item.payableId ? item.payableId : item.id,
+              peyTransactionId: item.id,
+              amountCentavos: item.amountCentavos,
+              numRef: input.numRef,
+              bankAccountId: null,
+              confirmedAt: item.paidAt,
+              requestId: page.requestId,
+            };
+          }
 
-      const rawStatus = typeof payload.status === "string" ? payload.status.toLowerCase() : "";
-      const peyResourceId =
-        typeof payload.id === "string"
-          ? payload.id
-          : typeof payload.qrId === "string"
-            ? payload.qrId
-            : typeof payload.peyResourceId === "string"
-              ? payload.peyResourceId
-              : "";
+          if (item.status.toLowerCase() === "pending" && item.payableType === "API_CODI_PN") {
+            return {
+              state: "found_requested",
+              peyResourceId: item.id,
+              qrString: null,
+              paymentUrl: null,
+              expiresAt: null,
+              requestId: page.requestId,
+            };
+          }
 
-      if (
-        (rawStatus === "paid" || rawStatus === "completed" || rawStatus === "settled") &&
-        typeof payload.transactionId === "string"
-      ) {
-        const amountCentavos =
-          typeof payload.amount === "number" || typeof payload.amount === "string"
-            ? peyPesosToCentavos(payload.amount)
-            : input.amountCentavos;
-        return {
-          state: "found_paid",
-          peyResourceId: peyResourceId || input.peyResourceId || `pey_rec_${input.paymentRequestId}`,
-          peyTransactionId: payload.transactionId,
-          amountCentavos,
-          numRef: typeof payload.numRef === "string" ? payload.numRef : input.numRef,
-          bankAccountId:
-            typeof payload.bankAccountId === "string"
-              ? payload.bankAccountId
-              : input.bankAccountId,
-          confirmedAt: parseOptionalDate(payload.confirmedAt ?? payload.paidAt),
-          requestId,
-        };
+          return { state: "unknown", requestId: page.requestId };
+        }
+
+        if (!page.nextToken) {
+          break;
+        }
+        nextToken = page.nextToken;
       }
-
-      if (peyResourceId && rawStatus !== "cancelled" && rawStatus !== "not_found") {
-        return {
-          state: "found_requested",
-          peyResourceId,
-          qrString: typeof payload.qrString === "string" ? payload.qrString : null,
-          paymentUrl: typeof payload.paymentUrl === "string" ? payload.paymentUrl : null,
-          expiresAt: parseOptionalDate(payload.expiresAt ?? payload.expirationDate),
-          requestId,
-        };
-      }
-
-      return { state: "not_found", requestId };
+      return { state: "unknown", requestId: null };
     } catch (error) {
-      if (error instanceof PeyApiError && error.statusCode === 404) {
-        return { state: "not_found", requestId: error.requestId };
-      }
-      if (error instanceof PeyTimeoutError || (error instanceof PeyApiError && error.statusCode >= 500)) {
-        return {
-          state: "unknown",
-          requestId: error.requestId,
-        };
+      if (
+        error instanceof PeyTimeoutError ||
+        (error instanceof PeyApiError && (error.statusCode >= 500 || error.statusCode === 429))
+      ) {
+        return { state: "unknown", requestId: error.requestId };
       }
       throw error;
     }
