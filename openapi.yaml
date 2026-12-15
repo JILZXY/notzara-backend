@@ -50,10 +50,84 @@ paths:
               schema:
                 $ref: "#/components/schemas/ReadinessResponse"
 
+  /api/v1/auth/register:
+    post:
+      operationId: registerAccount
+      summary: Crea una cuenta de usuario y envía verificación de correo
+      tags: [Identity]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterAccountRequest"
+      responses:
+        "202":
+          description: Solicitud aceptada sin revelar si el correo ya existía
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VerificationRequiredResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+        "429":
+          $ref: "#/components/responses/ProblemResponse"
+        "503":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/auth/verify-email:
+    post:
+      operationId: verifyAccountEmail
+      summary: Verifica una cuenta mediante token efímero enviado por correo
+      tags: [Identity]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VerifyEmailRequest"
+      responses:
+        "200":
+          description: Correo verificado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EmailVerifiedResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/auth/resend-verification:
+    post:
+      operationId: resendAccountVerification
+      summary: Reenvía el correo de verificación sin revelar si la cuenta existe
+      tags: [Identity]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResendVerificationRequest"
+      responses:
+        "202":
+          description: Solicitud aceptada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VerificationRequiredResponse"
+        "422":
+          $ref: "#/components/responses/ProblemResponse"
+        "429":
+          $ref: "#/components/responses/ProblemResponse"
+
   /api/v1/auth/session:
     post:
-      operationId: createDevSession
-      summary: Inicia sesión en modo fake de desarrollo y emite token/cookie HttpOnly
+      operationId: createUserSession
+      summary: Inicia sesión con correo y contraseña y establece cookie stateful HttpOnly
       tags:
         - Identity
       security: []
@@ -62,7 +136,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/CreateFakeSessionRequest"
+              $ref: "#/components/schemas/PasswordLoginRequest"
       responses:
         "200":
           description: Sesión iniciada
@@ -71,6 +145,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/SessionResponse"
         "403":
+          $ref: "#/components/responses/ProblemResponse"
+        "429":
           $ref: "#/components/responses/ProblemResponse"
         "422":
           $ref: "#/components/responses/ProblemResponse"
@@ -95,6 +171,23 @@ paths:
                     type: string
                     enum: ["signed_out"]
 
+  /api/v1/auth/sessions:
+    delete:
+      operationId: revokeAllUserSessions
+      summary: Revoca todas las sesiones activas del usuario
+      tags: [Identity]
+      security:
+        - merchantSession: []
+      responses:
+        "200":
+          description: Sesiones revocadas
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SignedOutResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+
   /api/v1/auth/me:
     get:
       operationId: getCurrentUser
@@ -111,6 +204,149 @@ paths:
               schema:
                 $ref: "#/components/schemas/AuthMeResponse"
         "401":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/auth/passkeys/registration/options:
+    post:
+      operationId: getPasskeyRegistrationOptions
+      summary: Genera opciones de registro WebAuthn para la sesión autenticada
+      tags: [Identity]
+      security:
+        - merchantSession: []
+      responses:
+        "200":
+          description: Opciones WebAuthn con challenge efímero
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PasskeyOptionsResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/auth/passkeys/registration/verify:
+    post:
+      operationId: verifyPasskeyRegistration
+      summary: Verifica y almacena una credencial Passkey
+      tags: [Identity]
+      security:
+        - merchantSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasskeyRegistrationVerifyRequest"
+      responses:
+        "201":
+          description: Passkey registrada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PasskeyRegisteredResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/auth/passkeys/authentication/options:
+    post:
+      operationId: getPasskeyAuthenticationOptions
+      summary: Inicia autenticación Passkey con challenge efímero
+      tags: [Identity]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasskeyLoginOptionsRequest"
+      responses:
+        "200":
+          description: Opciones WebAuthn y referencia de flujo de corta duración
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PasskeyLoginOptionsResponse"
+        "429":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/auth/passkeys/authentication/verify:
+    post:
+      operationId: verifyPasskeyAuthentication
+      summary: Verifica la Passkey e inicia una sesión stateful
+      tags: [Identity]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasskeyLoginVerifyRequest"
+      responses:
+        "200":
+          description: Sesión iniciada por Passkey
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+                description: Cookie __Host-session endurecida
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "429":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/auth/step-up/options:
+    post:
+      operationId: getStepUpOptions
+      summary: Genera challenge Passkey ligado a monto y destino cuando aplican
+      tags: [Identity]
+      security:
+        - merchantSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StepUpOptionsRequest"
+      responses:
+        "200":
+          description: Opciones de autenticación fuerte
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PasskeyOptionsResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+
+  /api/v1/auth/step-up/verify:
+    post:
+      operationId: verifyStepUp
+      summary: Completa step-up Passkey con challenge de un solo uso
+      tags: [Identity]
+      security:
+        - merchantSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasskeyVerifyRequest"
+      responses:
+        "200":
+          description: Verificación fuerte válida durante cinco minutos
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StepUpVerifiedResponse"
+        "401":
+          $ref: "#/components/responses/ProblemResponse"
+        "403":
           $ref: "#/components/responses/ProblemResponse"
 
   /api/v1/merchants:
@@ -2470,9 +2706,9 @@ webhooks:
 components:
   securitySchemes:
     merchantSession:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
+      type: apiKey
+      in: cookie
+      name: __Host-session
       description: Sesión autenticada de miembro del comercio
     payerLinkToken:
       type: apiKey
@@ -2642,23 +2878,214 @@ components:
       type: string
       enum: ["payer_link", "web", "in_person"]
 
-    CreateFakeSessionRequest:
+    RegisterAccountRequest:
       type: object
       additionalProperties: false
-      required:
-        - auth_subject
+      required: [email, password, display_name]
       properties:
-        auth_subject:
-          type: string
-          minLength: 1
-          maxLength: 128
         email:
-          type: ["string", "null"]
+          type: string
           format: email
+          maxLength: 254
+        password:
+          type: string
+          minLength: 12
+          maxLength: 128
         display_name:
           type: string
           minLength: 1
           maxLength: 120
+
+    PasswordLoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+
+    VerifyEmailRequest:
+      type: object
+      additionalProperties: false
+      required: [token]
+      properties:
+        token:
+          type: string
+          minLength: 32
+          maxLength: 128
+
+    ResendVerificationRequest:
+      type: object
+      additionalProperties: false
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+
+    VerificationRequiredResponse:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [verification_required]
+
+    EmailVerifiedResponse:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [email_verified]
+
+    SignedOutResponse:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [signed_out]
+
+    WebAuthnCredential:
+      type: object
+      additionalProperties: false
+      required: [id, rawId, response, clientExtensionResults, type]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 2048
+        rawId:
+          type: string
+          minLength: 1
+          maxLength: 2048
+        type:
+          type: string
+          enum: [public-key]
+        authenticatorAttachment:
+          type: string
+          enum: [platform, cross-platform]
+        clientExtensionResults:
+          type: object
+          additionalProperties: true
+        response:
+          type: object
+          additionalProperties: true
+
+    PasskeyRegistrationVerifyRequest:
+      type: object
+      additionalProperties: false
+      required: [response]
+      properties:
+        response:
+          $ref: "#/components/schemas/WebAuthnCredential"
+
+    PasskeyLoginOptionsRequest:
+      type: object
+      additionalProperties: false
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+
+    PasskeyLoginVerifyRequest:
+      type: object
+      additionalProperties: false
+      required: [flow_id, response]
+      properties:
+        flow_id:
+          type: string
+          minLength: 32
+          maxLength: 64
+        response:
+          $ref: "#/components/schemas/WebAuthnCredential"
+
+    PasskeyVerifyRequest:
+      type: object
+      additionalProperties: false
+      required: [response]
+      properties:
+        response:
+          $ref: "#/components/schemas/WebAuthnCredential"
+
+    StepUpBinding:
+      type: object
+      additionalProperties: false
+      required: [purpose]
+      properties:
+        purpose:
+          type: string
+          enum: [payment, beneficiary, bank_account_register, bank_account_activate, sensitive_data]
+        amount_centavos:
+          type: integer
+          minimum: 1
+        destination_account_id:
+          type: string
+          format: uuid
+        destination_account:
+          type: string
+          minLength: 1
+          maxLength: 128
+      description: Payment and beneficiary purposes require both amount_centavos and destination_account_id.
+
+    StepUpOptionsRequest:
+      type: object
+      additionalProperties: false
+      required: [binding]
+      properties:
+        binding:
+          $ref: "#/components/schemas/StepUpBinding"
+
+    PasskeyOptionsResponse:
+      type: object
+      additionalProperties: false
+      required: [options]
+      properties:
+        options:
+          type: object
+          additionalProperties: true
+
+    PasskeyLoginOptionsResponse:
+      type: object
+      additionalProperties: false
+      required: [flow_id, options]
+      properties:
+        flow_id:
+          type: string
+        options:
+          type: object
+          additionalProperties: true
+
+    PasskeyRegisteredResponse:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [passkey_registered]
+
+    StepUpVerifiedResponse:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [step_up_verified]
 
     AppUser:
       type: object
@@ -2717,13 +3144,10 @@ components:
       type: object
       additionalProperties: false
       required:
-        - token
         - expires_at
         - user
         - merchants
       properties:
-        token:
-          type: string
         expires_at:
           type: string
           format: date-time

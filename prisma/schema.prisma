@@ -207,15 +207,49 @@ model Merchant {
 }
 
 model AppUser {
-  id          String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  authSubject String           @unique @map("auth_subject")
-  email       String?
-  displayName String           @map("display_name")
-  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime         @default(now()) @map("updated_at") @db.Timestamptz(6)
-  memberships MerchantMember[]
+  id                String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  authSubject       String            @unique @map("auth_subject")
+  email             String?
+  passwordHash      String?           @map("password_hash")
+  emailVerifiedAt   DateTime?         @map("email_verified_at") @db.Timestamptz(6)
+  displayName       String            @map("display_name")
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime          @default(now()) @map("updated_at") @db.Timestamptz(6)
+  memberships       MerchantMember[]
+  passkeys          AuthPasskey[]
+  authAuditEvents   AuthAuditEvent[]
 
   @@map("app_user")
+}
+
+model AuthPasskey {
+  credentialId String    @id @map("credential_id")
+  userId       String    @map("user_id") @db.Uuid
+  publicKey    Bytes     @map("public_key")
+  signCount    BigInt    @default(0) @map("sign_count") @db.BigInt
+  transports   String[]  @default([])
+  deviceType   String    @map("device_type")
+  backedUp     Boolean   @default(false) @map("backed_up")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  lastUsedAt   DateTime? @map("last_used_at") @db.Timestamptz(6)
+  user         AppUser   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("auth_passkey")
+}
+
+model AuthAuditEvent {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String?   @map("user_id") @db.Uuid
+  event     String
+  ip        String?   @db.Inet
+  userAgent String?   @map("user_agent")
+  metadata  Json      @default("{}") @db.JsonB
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  user      AppUser?  @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@map("auth_audit_event")
 }
 
 model MerchantMember {

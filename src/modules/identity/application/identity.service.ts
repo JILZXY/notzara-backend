@@ -1,10 +1,7 @@
-import { issueSessionToken } from "@/lib/auth/session";
 import { withTenant } from "@/lib/db";
-import { getAuthEnv } from "@/lib/env";
-import { ConflictError, ForbiddenError, NotFoundError } from "@/lib/http/problem";
+import { ConflictError, NotFoundError } from "@/lib/http/problem";
 import type {
   AddMemberInput,
-  CreateFakeSessionInput,
   MemberDto,
   UpdateMemberInput,
   UserDto,
@@ -28,39 +25,6 @@ export function toUserDto(user: UserRecord): UserDto {
     email: user.email,
     display_name: user.displayName,
     created_at: user.createdAt.toISOString(),
-  };
-}
-
-export async function signInFakeUser(input: CreateFakeSessionInput): Promise<{
-  token: string;
-  expires_at: string;
-  user: UserDto;
-  merchants: UserMerchantDto[];
-}> {
-  const authEnv = getAuthEnv();
-  if (authEnv.AUTH_PROVIDER !== "fake") {
-    throw new ForbiddenError("Fake sign-in is disabled when AUTH_PROVIDER is not fake", "AUTH_PROVIDER_DISABLED");
-  }
-
-  const user = await ensureUserFromIdentity({
-    authSubject: input.auth_subject,
-    email: input.email ?? null,
-    displayName: input.display_name,
-  });
-
-  const { token, expiresAt } = issueSessionToken({
-    authSubject: user.authSubject,
-    email: user.email,
-    displayName: user.displayName,
-  });
-
-  const merchants = await listUserMerchants(user.id);
-
-  return {
-    token,
-    expires_at: expiresAt,
-    user: toUserDto(user),
-    merchants,
   };
 }
 

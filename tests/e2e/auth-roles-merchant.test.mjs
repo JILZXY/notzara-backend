@@ -2,6 +2,8 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { Pool } from "pg";
+import { signInWithFixture } from "../helpers/auth-fixture.mjs";
+import { completeTestStepUp } from "../helpers/webauthn-test-client.mjs";
 
 const BASE_URL = process.env.APP_BASE_URL ?? "http://127.0.0.1:3000";
 const appUrl = process.env.DATABASE_URL;
@@ -16,7 +18,7 @@ function tag() {
 async function api(path, { method = "GET", token, cookie, merchantId, body } = {}) {
   const headers = {};
   if (token) {
-    headers.Authorization = `Bearer ${token}`;
+    headers.Cookie = token;
   }
   if (cookie) {
     headers.Cookie = cookie;
@@ -26,6 +28,16 @@ async function api(path, { method = "GET", token, cookie, merchantId, body } = {
   }
   if (body !== undefined) {
     headers["Content-Type"] = "application/json";
+  }
+  if (token && method === "POST" && body !== undefined) {
+    const requestedPath = path.split("?")[0];
+    if (requestedPath === "/api/v1/bank-accounts") {
+      await completeTestStepUp(api, token, { purpose: "bank_account_register", destination_account: body.provider_account_id });
+    }
+    const activation = /^\/api\/v1\/bank-accounts\/([0-9a-f-]+)\/activate$/i.exec(requestedPath);
+    if (activation?.[1]) {
+      await completeTestStepUp(api, token, { purpose: "bank_account_activate", destination_account_id: activation[1] });
+    }
   }
 
   const res = await fetch(`${BASE_URL}${path}`, {
@@ -43,19 +55,7 @@ async function api(path, { method = "GET", token, cookie, merchantId, body } = {
 }
 
 async function signIn(authSubject, displayName, email) {
-  const res = await api("/api/v1/auth/session", {
-    method: "POST",
-    body: {
-      auth_subject: authSubject,
-      display_name: displayName,
-      email: email ?? null,
-    },
-  });
-  assert.equal(res.status, 200);
-  const setCookie = res.headers.get("set-cookie");
-  assert.ok(setCookie, "Expected Set-Cookie header");
-  const cookiePair = setCookie.split(";")[0];
-  return { ...res.body, cookie: cookiePair };
+  return signInWithFixture(api, { authSubject, displayName, email });
 }
 
 async function runAsTenant(userId, merchantId, fn) {
@@ -82,28 +82,28 @@ after(async () => {
   await appPool.end();
 });
 
-test("Auth boundary: unauthenticated and tampered tokens fail with RFC 9457; Bearer and HttpOnly cookie work", async () => {
+test("Auth boundary: unauthenticated and Bearer credentials fail; HttpOnly stateful cookie works", async () => {
   const unauth = await api("/api/v1/auth/me");
   assert.equal(unauth.status, 401);
   assert.equal(unauth.headers.get("content-type"), "application/problem+json");
   assert.equal(unauth.body.code, "UNAUTHORIZED");
   assert.ok(unauth.body.trace_id);
 
-  const tampered = await api("/api/v1/auth/me", { token: "invalid.jwt.token" });
+  const tampered = await api("/api/v1/auth/me", { cookie: "__Host-session=invalid-session-id" });
   assert.equal(tampered.status, 401);
   assert.equal(tampered.body.code, "UNAUTHORIZED");
 
   const t = tag();
   const session = await signIn(`e2e_auth_${t}`, `User ${t}`, `user_${t}@example.test`);
-  assert.ok(session.cookie.includes("notzara_session="));
+  assert.ok(session.cookie.startsWith("__Host-session="));
 
-  const meBearer = await api("/api/v1/auth/me", { token: session.token });
-  assert.equal(meBearer.status, 200);
-  assert.equal(meBearer.body.user.auth_subject, `e2e_auth_${t}`);
+  const bearerRejected = await api("/api/v1/auth/me", { token: "invalid.jwt.token" });
+  assert.equal(bearerRejected.status, 401);
 
   const meCookie = await api("/api/v1/auth/me", { cookie: session.cookie });
   assert.equal(meCookie.status, 200);
   assert.equal(meCookie.body.user.id, session.user.id);
+  assert.equal(meCookie.body.user.auth_subject, `e2e_auth_${t}`);
 });
 
 test("CU-01, CU-14, CU-20 E2E: merchant lifecycle, team roles, bank account activation, and RN-16 enforcement", async () => {
@@ -408,22 +408,4 @@ test("Roles & cross-tenant isolation: admin/staff restricted by RLS and cross-te
     merchantId: merchB,
   });
   assert.equal(crossBankActivate.status, 404);
-});
-
-test("Pilot seed verification: pilot merchant is active with active test bank account", async () => {
-  const pilotOwner = await signIn("pilot:owner", "Propietario Piloto", "owner@piloto.notzara.local");
-  const pilotMerchant = pilotOwner.merchants.find((m) => m.name === "Fonda Notzara Piloto");
-  assert.ok(pilotMerchant, "Pilot merchant must exist after running seed");
-  assert.equal(pilotMerchant.status, "active");
-  assert.equal(pilotMerchant.role, "owner");
-
-  const bankAccounts = await api("/api/v1/bank-accounts", {
-    token: pilotOwner.token,
-    merchantId: pilotMerchant.merchant_id,
-  });
-  assert.equal(bankAccounts.status, 200);
-  const activeTestAccount = bankAccounts.body.items.find(
-    (a) => a.status === "active" && a.is_test_account === true,
-  );
-  assert.ok(activeTestAccount, "Pilot merchant must have an active bank account marked as test");
 });

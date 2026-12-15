@@ -1,16 +1,15 @@
 import { z } from "zod";
-import { resolveRequestIdentity } from "@/lib/auth/session";
-import { BadRequestError, createTraceId, UnauthorizedError } from "@/lib/http/problem";
-import {
-  ensureUserFromIdentity,
-  type UserRecord,
-} from "@/modules/identity/infrastructure/identity.repository";
+import { hasRecentStepUp, resolveRequestIdentity, type ResolvedIdentity } from "@/lib/auth/session";
+import { BadRequestError, createTraceId, ForbiddenError, UnauthorizedError } from "@/lib/http/problem";
+import { findAuthUserById, logAuthEvent } from "@/modules/identity/infrastructure/auth.repository";
+import type { UserRecord } from "@/modules/identity/infrastructure/identity.repository";
 
 const uuidSchema = z.string().uuid();
 
 export interface AuthenticatedRequestContext {
   user: UserRecord;
   traceId: string;
+  identity: ResolvedIdentity;
 }
 
 export interface TenantRequestContext extends AuthenticatedRequestContext {
@@ -21,13 +20,28 @@ export async function requireAuthenticatedUser(
   request: Request,
   traceId = createTraceId(),
 ): Promise<AuthenticatedRequestContext> {
-  const identity = resolveRequestIdentity(request);
+  const identity = await resolveRequestIdentity(request);
   if (!identity) {
-    throw new UnauthorizedError("Missing or invalid session token");
+    throw new UnauthorizedError("Autenticación requerida");
   }
 
-  const user = await ensureUserFromIdentity(identity);
-  return { user, traceId };
+  const user = await findAuthUserById(identity.userId);
+  if (!user) throw new UnauthorizedError("Autenticación requerida");
+  if (identity.contextChanged) {
+    await logAuthEvent({ userId: user.id, event: "suspicious.context_change" });
+  }
+  return { user, traceId, identity };
+}
+
+export async function requireRecentStepUp(
+  request: Request,
+  options: { bindingHash?: string; traceId?: string } = {},
+): Promise<AuthenticatedRequestContext> {
+  const auth = await requireAuthenticatedUser(request, options.traceId);
+  if (!hasRecentStepUp(auth.identity, options.bindingHash)) {
+    throw new ForbiddenError("Se requiere una verificación fuerte reciente.", "STEP_UP_REQUIRED");
+  }
+  return auth;
 }
 
 export async function requireTenantRequest(

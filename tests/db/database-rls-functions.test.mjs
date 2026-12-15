@@ -267,7 +267,7 @@ test("T2: least privilege — staff blocked on catalog/review, app cannot write 
       () =>
         tx.query(
           `INSERT INTO app.audit_event (merchant_id, seq, actor_type, action, entity_type, entity_id, prev_hash, event_hash)
-           VALUES ($1, 999, 'member', 'fake', 'purchase', $2, 'x', 'y')`,
+           VALUES ($1, 999, 'member', 'unauthorized_action', 'purchase', $2, 'x', 'y')`,
           [m.merchantId, purchaseId],
         ),
       (err) => err.code === "42501",
@@ -882,8 +882,8 @@ test("T15: outbox claim/finish (dead after 8 attempts), unknown request reconcil
   // Outbox retry -> dead at attempt 8
   const outboxRes = await ownerPool.query(
     `INSERT INTO app.outbox (merchant_id, event_key, topic, payload)
-     VALUES ($1, $2, 'test.retry', '{}'::jsonb) RETURNING id`,
-    [m.merchantId, `test.retry:${suffix()}`],
+     VALUES ($1, $2, 'unsupported.worker.topic', '{}'::jsonb) RETURNING id`,
+    [m.merchantId, `unsupported.worker.topic:${suffix()}`],
   );
   const outboxId = outboxRes.rows[0].id;
 

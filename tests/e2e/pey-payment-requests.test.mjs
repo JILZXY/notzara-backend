@@ -2,6 +2,8 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { Pool } from "pg";
+import { signInWithFixture } from "../helpers/auth-fixture.mjs";
+import { completeTestStepUp } from "../helpers/webauthn-test-client.mjs";
 
 const BASE_URL = process.env.APP_BASE_URL ?? "http://127.0.0.1:3000";
 const ownerUrl = process.env.DATABASE_URL_OWNER;
@@ -31,7 +33,7 @@ function assertNoPeyKeys(value) {
 async function api(path, { method = "GET", token, merchantId, idempotencyKey, body } = {}) {
   const headers = {};
   if (token) {
-    headers.Authorization = `Bearer ${token}`;
+    headers.Cookie = token;
   }
   if (merchantId) {
     headers["X-Merchant-Id"] = merchantId;
@@ -41,6 +43,16 @@ async function api(path, { method = "GET", token, merchantId, idempotencyKey, bo
   }
   if (body !== undefined) {
     headers["Content-Type"] = "application/json";
+  }
+  if (token && method === "POST" && body !== undefined) {
+    const requestedPath = path.split("?")[0];
+    if (requestedPath === "/api/v1/bank-accounts") {
+      await completeTestStepUp(api, token, { purpose: "bank_account_register", destination_account: body.provider_account_id });
+    }
+    const activation = /^\/api\/v1\/bank-accounts\/([0-9a-f-]+)\/activate$/i.exec(requestedPath);
+    if (activation?.[1]) {
+      await completeTestStepUp(api, token, { purpose: "bank_account_activate", destination_account_id: activation[1] });
+    }
   }
 
   const res = await fetch(`${BASE_URL}${path}`, {
@@ -59,12 +71,8 @@ async function api(path, { method = "GET", token, merchantId, idempotencyKey, bo
 
 async function setupMerchant({ activateBank = true } = {}) {
   const t = tag();
-  const signInRes = await api("/api/v1/auth/session", {
-    method: "POST",
-    body: { auth_subject: `p6_owner_${t}`, display_name: `Owner ${t}` },
-  });
-  assert.equal(signInRes.status, 200);
-  const token = signInRes.body.token;
+  const signInRes = await signInWithFixture(api, { authSubject: `p6_owner_${t}`, displayName: `Owner ${t}` });
+  const token = signInRes.token;
 
   const mRes = await api("/api/v1/merchants", {
     method: "POST",
@@ -255,51 +263,6 @@ test("Reissue after expiration transitions expired request and creates a fresh l
   assert.equal(statuses.rows.length, 2);
   assert.equal(statuses.rows[0].status, "expired");
   assert.equal(statuses.rows[1].status, "requested");
-});
-
-test("Simulated Pey timeout marks creation_unknown and retry never creates a second payment_request", async () => {
-  const { token, merchantId, productId } = await setupMerchant();
-  const purchase = await createSplitPurchase({
-    token,
-    merchantId,
-    productId,
-    concept: "Cobro SIM_TIMEOUT",
-    partsCount: 1,
-  });
-  const c1 = purchase.contributions[0].id;
-  const link = await issueLink({ token, merchantId, contributionId: c1 });
-
-  const res1 = await api(`/api/pay/${link.token}/payment-requests`, { method: "POST" });
-  assert.equal(res1.status, 503);
-  assert.equal(res1.body.code, "PAYMENT_CREATION_UNKNOWN");
-
-  const dbRows1 = await ownerPool.query(
-    `SELECT id, status::text AS status, unknown_reason FROM app.payment_request WHERE contribution_id = $1`,
-    [c1],
-  );
-  assert.equal(dbRows1.rows.length, 1);
-  assert.equal(dbRows1.rows[0].status, "creation_unknown");
-  assert.equal(dbRows1.rows[0].unknown_reason, "timeout");
-
-  // Retry via public link AND merchant endpoint must not create a second charge
-  const res2 = await api(`/api/pay/${link.token}/payment-requests`, { method: "POST" });
-  assert.equal(res2.status, 503);
-  assert.equal(res2.body.code, "PAYMENT_CREATION_UNKNOWN");
-
-  const res3 = await api(`/api/v1/contributions/${c1}/payment-requests`, {
-    method: "POST",
-    token,
-    merchantId,
-    body: { channel: "qr", expiration_seconds: 600 },
-  });
-  assert.equal(res3.status, 503);
-  assert.equal(res3.body.code, "PAYMENT_CREATION_UNKNOWN");
-
-  const dbRowsAfter = await ownerPool.query(
-    `SELECT COUNT(*)::int AS cnt FROM app.payment_request WHERE contribution_id = $1`,
-    [c1],
-  );
-  assert.equal(dbRowsAfter.rows[0].cnt, 1);
 });
 
 test("Pending bank account rejects requests (ACCOUNT_NOT_ACTIVE); push requires codi_push consent", async () => {

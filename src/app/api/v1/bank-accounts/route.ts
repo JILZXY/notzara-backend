@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { itemsEnvelopeSchema, jsonDtoResponse } from "@/lib/http/dto";
 import { createTraceId, mapErrorToProblemResponse, parseJsonBody } from "@/lib/http/problem";
-import { requireTenantRequest } from "@/lib/http/request-context";
+import { requireRecentStepUp, requireTenantRequest } from "@/lib/http/request-context";
+import { hashStepUpBinding } from "@/lib/auth/step-up";
 import {
   listMerchantBankAccounts,
   registerBankAccount,
@@ -42,6 +43,13 @@ export async function POST(request: Request): Promise<NextResponse> {
     const ctx = await requireTenantRequest(request, traceId);
     const rawBody = await parseJsonBody(request);
     const input = createBankAccountSchema.parse(rawBody);
+    await requireRecentStepUp(request, {
+      traceId,
+      bindingHash: hashStepUpBinding({
+        purpose: "bank_account_register",
+        destination_account: input.provider_account_id,
+      }),
+    });
     const account = await registerBankAccount(
       { userId: ctx.user.id, merchantId: ctx.merchantId },
       input,

@@ -9,7 +9,6 @@
     "start": "node .next/standalone/server.js",
     "worker": "node dist/worker/index.js",
     "migrate": "node dist/scripts/migrate.js",
-    "seed": "node dist/scripts/seed.js",
     "lint": "eslint .",
     "lint:openapi": "node dist/scripts/validate-openapi.js",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.worker.json --noEmit",
@@ -17,17 +16,20 @@
     "test:unit": "node --test tests/unit/**/*.test.mjs",
     "test:db": "node --test tests/db/**/*.test.mjs",
     "test:contract": "node --test tests/contract/**/*.test.mjs",
-    "test:demo": "node --test tests/e2e/demo-3min.test.mjs",
     "test:e2e": "node --test tests/e2e/**/*.test.mjs",
     "test:all": "node --test tests/**/*.test.mjs",
     "prisma:generate": "prisma generate"
   },
   "dependencies": {
     "@prisma/client": "^6.5.0",
+    "@simplewebauthn/server": "14.2.0",
+    "argon2": "0.45.2",
     "next": "^15.2.4",
+    "otplib": "13.6.0",
     "pg": "^8.13.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "redis": "6.4.0",
     "zod": "^3.24.2"
   },
   "devDependencies": {
@@ -40,5 +42,11 @@
     "prisma": "^6.5.0",
     "typescript": "^5.8.2",
     "typescript-eslint": "^8.26.1"
+  },
+  "allowScripts": {
+    "argon2@0.45.2": true,
+    "@prisma/client@6.19.3": true,
+    "@prisma/engines@6.19.3": true,
+    "prisma@6.19.3": true
   }
 }

@@ -2,6 +2,8 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { Pool } from "pg";
+import { signInWithFixture } from "../helpers/auth-fixture.mjs";
+import { completeTestStepUp } from "../helpers/webauthn-test-client.mjs";
 
 const BASE_URL = process.env.APP_BASE_URL ?? "http://127.0.0.1:3000";
 const appUrl = process.env.DATABASE_URL;
@@ -20,7 +22,7 @@ function randomPhone() {
 async function api(path, { method = "GET", token, merchantId, ifMatch, body } = {}) {
   const headers = {};
   if (token) {
-    headers.Authorization = `Bearer ${token}`;
+    headers.Cookie = token;
   }
   if (merchantId) {
     headers["X-Merchant-Id"] = merchantId;
@@ -30,6 +32,16 @@ async function api(path, { method = "GET", token, merchantId, ifMatch, body } = 
   }
   if (body !== undefined) {
     headers["Content-Type"] = "application/json";
+  }
+  if (token && method === "POST" && body !== undefined) {
+    const requestedPath = path.split("?")[0];
+    if (requestedPath === "/api/v1/bank-accounts") {
+      await completeTestStepUp(api, token, { purpose: "bank_account_register", destination_account: body.provider_account_id });
+    }
+    const activation = /^\/api\/v1\/bank-accounts\/([0-9a-f-]+)\/activate$/i.exec(requestedPath);
+    if (activation?.[1]) {
+      await completeTestStepUp(api, token, { purpose: "bank_account_activate", destination_account_id: activation[1] });
+    }
   }
 
   const res = await fetch(`${BASE_URL}${path}`, {
@@ -48,12 +60,7 @@ async function api(path, { method = "GET", token, merchantId, ifMatch, body } = 
 }
 
 async function signIn(authSubject, displayName) {
-  const res = await api("/api/v1/auth/session", {
-    method: "POST",
-    body: { auth_subject: authSubject, display_name: displayName },
-  });
-  assert.equal(res.status, 200);
-  return res.body;
+  return signInWithFixture(api, { authSubject, displayName });
 }
 
 async function setupMerchantWithRoles() {

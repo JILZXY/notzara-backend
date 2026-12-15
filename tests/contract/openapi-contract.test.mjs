@@ -4,6 +4,8 @@ import crypto from "node:crypto";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { Pool } from "pg";
+import { signInWithFixture } from "../helpers/auth-fixture.mjs";
+import { completeTestStepUp } from "../helpers/webauthn-test-client.mjs";
 
 const require = createRequire(import.meta.url);
 const {
@@ -29,13 +31,23 @@ function tag() {
 async function rawRequest(routePath, { method = "GET", token, merchantId, headers = {}, body } = {}) {
   const reqHeaders = { ...headers };
   if (token) {
-    reqHeaders.Authorization = `Bearer ${token}`;
+    reqHeaders.Cookie = token;
   }
   if (merchantId) {
     reqHeaders["X-Merchant-Id"] = merchantId;
   }
   if (body !== undefined && !reqHeaders["Content-Type"]) {
     reqHeaders["Content-Type"] = "application/json";
+  }
+  if (token && method.toUpperCase() === "POST" && body !== undefined) {
+    const requestedPath = routePath.split("?")[0];
+    if (requestedPath === "/api/v1/bank-accounts") {
+      await completeTestStepUp(rawRequest, token, { purpose: "bank_account_register", destination_account: body.provider_account_id });
+    }
+    const activation = /^\/api\/v1\/bank-accounts\/([0-9a-f-]+)\/activate$/i.exec(requestedPath);
+    if (activation?.[1]) {
+      await completeTestStepUp(rawRequest, token, { purpose: "bank_account_activate", destination_account_id: activation[1] });
+    }
   }
 
   const res = await fetch(`${BASE_URL}${routePath}`, {
@@ -129,13 +141,13 @@ test("Live HTTP responses & RFC 9457 error payloads conform to openapi.yaml acro
 
   // 3. Auth session + me + merchant + team + bank account
   const t = tag();
-  const sOwner = await rawRequest("/api/v1/auth/session", {
-    method: "POST",
-    body: { auth_subject: `c11_owner_${t}`, display_name: `Owner ${t}` },
+  const sOwner = await signInWithFixture(rawRequest, {
+    authSubject: `c11_owner_${t}`,
+    displayName: `Owner ${t}`,
   });
   assert.equal(sOwner.status, 200);
   assertMatchesContract({ method: "post", pathTemplate: "/api/v1/auth/session", res: sOwner });
-  const ownerToken = sOwner.body.token;
+  const ownerToken = sOwner.token;
 
   const meRes = await rawRequest("/api/v1/auth/me", { token: ownerToken });
   assert.equal(meRes.status, 200);
@@ -163,12 +175,9 @@ test("Live HTTP responses & RFC 9457 error payloads conform to openapi.yaml acro
 
   // Staff member for 403 contract tests
   const staffSub = `c11_staff_${t}`;
-  const sStaff = await rawRequest("/api/v1/auth/session", {
-    method: "POST",
-    body: { auth_subject: staffSub, display_name: `Staff ${t}` },
-  });
+  const sStaff = await signInWithFixture(rawRequest, { authSubject: staffSub, displayName: `Staff ${t}` });
   assert.equal(sStaff.status, 200);
-  const staffToken = sStaff.body.token;
+  const staffToken = sStaff.token;
 
   const addStaff = await rawRequest("/api/v1/members", {
     method: "POST",
@@ -525,7 +534,9 @@ test("Live HTTP responses & RFC 9457 error payloads conform to openapi.yaml acro
   assert.equal(auditEvents.status, 200);
   assertMatchesContract({ method: "get", pathTemplate: "/api/v1/audit/events", res: auditEvents });
 
-  const signOut = await rawRequest("/api/v1/auth/session", { method: "DELETE" });
+  const signOut = await rawRequest("/api/v1/auth/session", { method: "DELETE", token: ownerToken });
   assert.equal(signOut.status, 200);
   assertMatchesContract({ method: "delete", pathTemplate: "/api/v1/auth/session", res: signOut });
+  const revoked = await rawRequest("/api/v1/auth/me", { token: ownerToken });
+  assert.equal(revoked.status, 401);
 });
