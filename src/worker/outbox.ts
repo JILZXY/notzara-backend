@@ -23,8 +23,6 @@ export interface OutboxRecord {
   updated_at: Date | string;
 }
 
-export type OutboxDispatcher = (item: OutboxRecord) => Promise<void>;
-
 export interface OutboxBatchStats {
   reclaimed: number;
   claimed: number;
@@ -40,17 +38,12 @@ const KNOWN_DISPATCH_TOPICS = new Set<string>([
   "review.opened",
   "installment.generated",
   "contribution.reminder.requested",
-  "test.concurrent",
 ]);
 
 /**
  * Dispatches domain outbox events without ever creating external payment charges or logging secrets/PII.
  */
 export async function defaultOutboxDispatcher(item: OutboxRecord): Promise<void> {
-  if (item.topic === "sim.always_fail") {
-    throw new Error("Simulated persistent outbox delivery failure");
-  }
-
   if (!KNOWN_DISPATCH_TOPICS.has(item.topic)) {
     throw new Error(`Unsupported outbox topic: ${item.topic}`);
   }
@@ -70,13 +63,11 @@ export async function processOutboxBatch(
     limit?: number;
     staleSeconds?: number;
     excludeTopics?: string[];
-    dispatcher?: OutboxDispatcher;
   } = {},
 ): Promise<OutboxBatchStats> {
   const limit = options.limit ?? 20;
   const staleSeconds = options.staleSeconds ?? 300;
-  const excludeTopics = options.excludeTopics ?? ["test.retry"];
-  const dispatcher = options.dispatcher ?? defaultOutboxDispatcher;
+  const excludeTopics = options.excludeTopics ?? [];
 
   const stats: OutboxBatchStats = {
     reclaimed: 0,
@@ -100,7 +91,7 @@ export async function processOutboxBatch(
   for (const row of claimRes.rows) {
     stats.claimed += 1;
     try {
-      await dispatcher(row);
+      await defaultOutboxDispatcher(row);
       await db.query("SELECT * FROM app.finish_outbox($1::uuid, true, NULL)", [row.id]);
       stats.done += 1;
     } catch (error) {
