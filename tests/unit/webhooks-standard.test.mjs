@@ -127,7 +127,7 @@ test("parsePeyWebhookPayload reads the documented codi.qr.payment_received event
       amount: 0.01,
       apiKeyId: "01JAPIKEY0000000000000000A",
       codiQrId: "AB12CD34EF",
-      concept: "Aportación demo",
+      concept: "Aportación de prueba",
       datePaid: 1767269100,
       metadata: { paymentRequestId: "pr_1" },
       numRef: "1234567",

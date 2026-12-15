@@ -21,7 +21,6 @@ interface RealPeyClientConfig {
   apiKey: string;
   timeoutMs: number;
   bankAccountId?: string;
-  fetchImpl?: typeof fetch;
 }
 
 interface PeyTransactionItem {
@@ -133,7 +132,6 @@ export class RealPeyClient implements PeyClient {
   private readonly apiKey: string;
   private readonly timeoutMs: number;
   private readonly bankAccountId: string | undefined;
-  private readonly fetchImpl: typeof fetch;
   private readonly transactionPageCache = new Map<string, { storedAt: number; page: PeyTransactionPage }>();
 
   constructor(config: RealPeyClientConfig) {
@@ -141,7 +139,6 @@ export class RealPeyClient implements PeyClient {
     this.apiKey = config.apiKey;
     this.timeoutMs = config.timeoutMs;
     this.bankAccountId = config.bankAccountId?.trim() || undefined;
-    this.fetchImpl = config.fetchImpl ?? fetch;
   }
 
   private bankAccountField(): { bankAccountId?: string } {
@@ -156,7 +153,7 @@ export class RealPeyClient implements PeyClient {
     const timeoutHandle = setTimeout(() => controller.abort(), this.timeoutMs);
 
     try {
-      const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+      const response = await fetch(`${this.baseUrl}${path}`, {
         method: init.method,
         headers: {
           Authorization: `Bearer ${this.apiKey}`,
