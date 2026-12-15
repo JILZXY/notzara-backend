@@ -47,7 +47,7 @@ tablas de otro: llama su servicio o función de BD.
 
 Estructura sugerida: `src/app/api/...` (rutas), `src/modules/<modulo>/`
 (domain/application/infrastructure), `src/lib/db.ts` (withTenant, clientes
-por rol), `src/lib/pey/` (PeyClient real/fake), `src/worker/` (bucle),
+por rol), `src/lib/pey/` (cliente real Pey), `src/worker/` (bucle),
 `prisma/` (schema + migraciones SQL manuales), `openapi.yaml`, `tests/`.
 
 ## Transacciones críticas

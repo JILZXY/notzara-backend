@@ -21,10 +21,10 @@ en imagen de demo. `.dockerignore` excluye `.env`, `node_modules`, `.git`.
 
 `DATABASE_URL` (app, rol notzara_app), `DATABASE_URL_SYSTEM`
 (notzara_system), `DATABASE_URL_OWNER` (solo migrate), `PEY_API_KEY`,
-`PEY_WEBHOOK_SECRET`, `PEY_BANK_ACCOUNT_ID` (opcional), `PEY_CLIENT=fake|real`,
+`PEY_WEBHOOK_SECRET`, `PEY_BANK_ACCOUNT_ID` (opcional), `PEY_CLIENT=real`,
 `PUBLIC_BASE_URL`, `AUTH_*` según proveedor elegido, `NODE_ENV`, `PORT`.
 `.env.example` con nombres y valores ficticios; `.env` en `.gitignore`.
-Cambiar `PEY_CLIENT=fake` permite desarrollar sin gastar $0.01.
+No existe un proveedor de pagos simulado. Las solicitudes CoDi usan Pey real; su cuenta de prueba opera en producción y no devuelve dinero.
 
 ## Comandos estándar
 
@@ -37,8 +37,4 @@ docker compose exec app npm test
 docker compose down    # conserva pgdata; down -v solo si se quiere borrar dev
 ```
 
-Migraciones: versionadas en repo; `migrate` idempotente; seed de demo
-separado y explícito (comercio piloto + cuenta de prueba marcada como tal,
-catálogo, plan), nunca seed automático en producción. Respaldo antes de la
-demo y prueba de restauración. Dos entornos: desarrollo y demostración,
-bases separadas.
+Migraciones: versionadas en repo; `migrate` es idempotente. Los comercios se crean desde una cuenta de usuario verificada; no existe seed de demostración ni usuario piloto. Mantén respaldos y separa las bases de desarrollo y producción.

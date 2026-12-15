@@ -22,8 +22,9 @@ real; no se creó la cuenta propia del comercio por tiempo.
 1. Lee `context/00-indice.md`.
 2. Ejecuta `prompts/01` a `prompts/12` en orden, pegando cada prompt completo
    en tu IDE y verificando su definition of done en Docker antes de seguir.
-3. Pey falso para desarrollar; Pey real solo en los hitos indicados y con
-   presupuesto de pagos de $0.01 registrado.
+3. Los flujos de pago usan Pey real en desarrollo y producción. Antes de
+   crear una solicitud de pago, configura sus credenciales y registra el
+   presupuesto; la cuenta de prueba opera en producción y no reembolsa pagos.
 
 ## Contenido
 
@@ -34,8 +35,7 @@ real; no se creó la cuenta propia del comercio por tiempo.
 
 ## Supuestos explícitos
 
-Demo real escalada a $0.01 por aportación (la narrativa $120 = 3×$40 se
-muestra con cliente falso o como guion); cuenta receptora demo = cuenta de
-prueba de Pey marcada como prueba, producción real exige cuenta propia
-ACTIVE; proveedor de identidad abierto tras `auth_subject`; formato real
-del webhook Pey tras el adaptador hasta confirmarlo con el pago de $0.01.
+La demostración usa solicitudes reales de Pey por $0.01 MXN por aportación;
+no hay proveedor de pago simulado ni confirmaciones fabricadas. La cuenta de
+prueba de Pey opera en producción y no reembolsa pagos. El webhook real debe
+estar firmado y conciliado antes de confirmar cualquier pago.

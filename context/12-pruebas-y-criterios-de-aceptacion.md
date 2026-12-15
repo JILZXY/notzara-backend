@@ -11,11 +11,12 @@
    42 comprobaciones de la BD reajustada deben seguir pasando.
 3. **Contrato:** OpenAPI válido, respuestas contra esquemas, errores 9457,
    enums sin COVERED, SSE.
-4. **E2E con Pey falso:** demo completa 3×, duplicados, excedente,
-   creation_unknown, firma inválida, expiración/reemisión.
-5. **E2E real $0.01 (cuenta de prueba, sin reembolso):** un pago mínimo de
-   principio a fin por hito, con presupuesto y registro de transactionId.
-   No usar pagos reales como test repetible de CI.
+4. **Integración HTTP:** recorrer los endpoints reales y validar errores,
+   permisos, expiración/reemisión y recepción de una firma inválida. Las
+   pruebas no generan confirmaciones de pago exitosas ni webhooks fabricados.
+5. **Verificación con Pey real:** hacer un pago de $0.01 solo con presupuesto
+   aprobado y registrar transactionId. No ejecutar pagos reales como prueba
+   repetible de CI; la cuenta de prueba opera en producción y no reembolsa.
 
 ## Criterios de la demo (en orden)
 

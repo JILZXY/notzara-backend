@@ -45,10 +45,10 @@ cubre la tercera a distancia; al sumar exacto se habilita la entrega; luego
 unidad solidaria pagada y canjeada (segundo canje rechazado) y cuota del
 siguiente periodo esperando autorización propia.
 
-**Montos con la cuenta de prueba de Pey:** esa cuenta no regresa dinero y
-se prueba con $0.01 MXN. Por tanto la demo real se escala (p. ej. total
-$0.03 = 3 × $0.01) o se muestra la narrativa $120 con cliente Pey falso y
-se hace **un** pago real de $0.01 como evidencia. Nunca prometer reembolso
-ni repetir pagos reales para “probar otra vez” sin registrar transactionId
-y costo acumulado. Ver `09-integracion-pey-y-webhooks.md` y
+**Montos con la cuenta de prueba de Pey:** esa cuenta opera en producción,
+no devuelve dinero y cobra $0.01 MXN por solicitud. La demostración usa
+montos reales de ese valor y el estado solo cambia con la confirmación real,
+firmada y conciliada del webhook. Nunca prometer reembolso ni repetir pagos
+para “probar otra vez” sin registrar transactionId y costo acumulado. Ver
+`09-integracion-pey-y-webhooks.md` y
 `12-pruebas-y-criterios-de-aceptacion.md`.

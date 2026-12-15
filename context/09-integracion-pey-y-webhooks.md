@@ -7,17 +7,17 @@ regresa dinero**, transfiriendo **$0.01 MXN** por prueba real. Por tiempo no
 se creó la cuenta propia del comercio. No hay sandbox separado: producción
 con $0.01. Consecuencias: escalar montos de demo (3 × $0.01), presupuestar
 cada pago real, registrar transactionId y no repetir pagos a ciegas.
-En BD, la cuenta receptora del comercio piloto apunta a esa cuenta de
-prueba y se marca explícitamente como prueba en configuración/seed; en
-producción real RN-16 exige cuenta propia registrada y ACTIVE. Nunca
+Si se usa la cuenta de prueba real de Pey, el comercio la registra como
+cuenta de prueba al agregarla. RN-16 exige que la cuenta receptora se
+registre y active antes de emitir solicitudes. Nunca
 escribir la API key ni el secreto webhook en archivos: solo
 `PEY_API_KEY`, `PEY_WEBHOOK_SECRET` y, opcionalmente, `PEY_BANK_ACCOUNT_ID` (override; si se omite Pey usa la cuenta vinculada a la API key) en `.env` local
 (no versionado) y nombres en `.env.example`.
 
 ## Adaptador Pey (puerto propio)
 
-Interfaz `PeyClient` con implementación real y falsa (tests/dev sin gastar
-$0.01). Solo el adaptador conoce DTOs Pey y convierte centavos→pesos
+Interfaz `PeyClient` con implementación real exclusiva. Solo el adaptador
+conoce DTOs Pey y convierte centavos→pesos
 decimales. Formato real del webhook no verificado del todo: aislarlo tras el
 adaptador; ningún campo Pey aparece en el contrato público Notzara.
 
